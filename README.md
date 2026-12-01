@@ -68,7 +68,9 @@ cd programs/teams && swift test            # teams 状态机、字幕合并、�
 cd programs/browser && swift test
 ```
 
-兼容 DSH `>=0.2.0-rc.2 <0.3.0`，仅 macOS。MIT。
+v0.1.6 起要求 DSH `>=0.2.2-rc.5 <0.3.0-0`，已对照 DSH Desktop **0.2.2-rc.5** 的接口完成构建与回归测试；未验证其他未来版本。仅 macOS。npm/源码开发要求 Node.js **24.9+**，Desktop 自带运行时。MIT。
+
+此兼容更新对齐 DSH/Cordis 依赖，修复重启后已投递消息的识别，并为安装弹窗显式声明 macOS 非拖动区域。总结预设仅公布只读文件工具，仍由只读权限预设兜底。现有规则、场景设置及会议归档的格式不变；无需删除或重建。升级已安装插件后，若 Plugin Manager 提示需要重启，请正常退出并重新打开 DSH；仅刷新页面不会替换宿主插件模块。
 
 ### Desktop 场景设置与会议记录
 

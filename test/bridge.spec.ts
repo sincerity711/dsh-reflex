@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { AssistantStreamAccumulator, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { HostDshBridge, type DshDelivery } from '../src/dispatch/dsh-bridge.js'
 import { silentLogger, sleep } from '../src/util/misc.js'
 
@@ -7,24 +9,16 @@ type Listener = (payload: any) => void
 /** Minimal stand-in for a DSH Agent: inbox claim → assistant reply → idle. */
 class FakeAgent {
   status: 'idle' | 'running' = 'idle'
-  readonly events: { type: string; data: any }[] = []
   private readonly listeners = new Map<string, Set<Listener>>()
   private queue: any[] = []
   private idleWaiters: (() => void)[] = []
   followups: any[] = []
   autoRun = true
 
-  readonly session: { id: string; readonly seq: number; snapshotEvents(from?: number): { type: string; data: any }[] }
+  readonly session: Session
 
   constructor(readonly id: string) {
-    const events = this.events
-    this.session = {
-      id,
-      get seq() {
-        return events.length
-      },
-      snapshotEvents: (from = 0) => events.slice(Number(from)),
-    }
+    this.session = Session.create(SessionId(id))
   }
 
   readonly ctx = {
@@ -52,12 +46,26 @@ class FakeAgent {
     while (this.queue.length > 0) {
       const m = this.queue.shift()
       await sleep(5)
-      this.events.push({ type: 'user/message', data: { message: m } })
+      this.session.append('user/message', m, { surfaceOp: 'append' })
       this.emit('agent/inbox/claimed', { message: m, turn: 1 })
       await sleep(5)
-      this.events.push({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: `reply to ${m.id}` }] } } })
+      this.appendReply(`reply to ${m.id}`)
     }
     this.setStatus('idle')
+  }
+
+  appendReply(text: string): void {
+    const stream = new AssistantStreamAccumulator()
+    const time = Date.now()
+    stream.push({ time, chunk: { type: 'block-start', index: 0, blockType: 'text' } })
+    stream.push({ time, chunk: { type: 'text-delta', index: 0, text } })
+    stream.push({ time, chunk: { type: 'block-end', index: 0, block: { type: 'text', text } } })
+    stream.push({ time, chunk: { type: 'finish', reason: { kind: 'stop' } } })
+    this.session.append('assistant/message', {
+      turn: 1, step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text }], source: { provider: 'p', model: 'm' } }),
+      stream: [...stream.snapshot()],
+    }, { surfaceOp: 'append' })
   }
 
   setStatus(s: 'idle' | 'running'): void {
@@ -135,6 +143,51 @@ describe('HostDshBridge', () => {
     expect(r.reply).toBe(`reply to ${progress[0].messageId}`)
     const msg = created[0]!.followups[0]
     expect(msg.source).toMatchObject({ kind: 'dsh-reflex', form: 'notice', ruleId: 'rule', runId: 'R1', eventId: 'E1' })
+  })
+
+  it('resumes a consumed message from the current DSH log without sending it again', async () => {
+    const agent = new FakeAgent('restored')
+    agent.appendReply('an older reply')
+    const seqBefore = Number(agent.session.seq)
+    const message = createUserMessage({ content: [{ type: 'text', text: 'already delivered' }], source: { kind: 'user' } })
+    agent.session.append('user/message', message, { surfaceOp: 'append' })
+    agent.appendReply('restored summary')
+    const { ctx } = fakeCtx(new Map([[agent.id, agent]]))
+    const bridge = new HostDshBridge(ctx, silentLogger)
+    const progress: any[] = []
+    const result = await bridge.deliver(delivery({
+      resume: { sessionId: agent.id, messageId: message.id, seqBefore }, timeoutMs: 100,
+    }), async p => { progress.push(p) })
+    expect(result).toMatchObject({ status: 'ok', sessionId: agent.id, messageId: message.id, reply: 'restored summary' })
+    expect(agent.followups).toEqual([])
+    expect(progress).toEqual([])
+  })
+
+  it('does not treat a different historical message as the resumed delivery', async () => {
+    const agent = new FakeAgent('restored-other')
+    agent.session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'other' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    agent.appendReply('unrelated reply')
+    const { ctx } = fakeCtx(new Map([[agent.id, agent]]))
+    const result = await new HostDshBridge(ctx, silentLogger).deliver(delivery({
+      resume: { sessionId: agent.id, messageId: 'not-claimed', seqBefore: 0 }, timeoutMs: 30,
+    }), async () => undefined)
+    expect(result.status).toBe('timed_out')
+    expect(agent.followups).toEqual([])
+  })
+
+  it('resumes queued work by observing its later claim without duplicating the message', async () => {
+    const agent = new FakeAgent('restored-pending')
+    agent.autoRun = false
+    const message = createUserMessage({ content: [{ type: 'text', text: 'queued before restart' }], source: { kind: 'user' } })
+    agent.followup(message)
+    const { ctx } = fakeCtx(new Map([[agent.id, agent]]))
+    const result = new HostDshBridge(ctx, silentLogger).deliver(delivery({
+      resume: { sessionId: agent.id, messageId: message.id, seqBefore: 0 },
+    }), async () => undefined)
+    await sleep(5)
+    await agent.runTurn()
+    expect(await result).toMatchObject({ status: 'ok', reply: `reply to ${message.id}` })
+    expect(agent.followups).toHaveLength(1)
   })
 
   it('busy session + queue: follow-up waits for its own claim (not the current turn) — never steer', async () => {

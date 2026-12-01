@@ -46,6 +46,7 @@ it('opens the dialog from the real config button and reflects authorized helper 
   const { document, fetch } = await client(true)
   const dialog = document.querySelector('dialog')!
   expect(dialog.open).toBe(true)
+  expect(dialog.hasAttribute('data-window-drag-exclude')).toBe(true)
   expect(dialog.querySelector('[role="status"]')!.textContent).toContain('Helper ready')
   const primary = dialog.querySelector<HTMLButtonElement>('[data-part="primary"]')!
   expect(primary.textContent).toBe('Open Accessibility settings')

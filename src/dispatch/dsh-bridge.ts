@@ -12,7 +12,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { boundContextSummary, createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-permission-presets'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { errorMessage } from '../util/fs.js'
@@ -265,9 +265,9 @@ export class HostDshBridge implements DshBridgeLike {
   /** After a restart: was the message already handled (a user/message event with its id after seqBefore)? */
   private alreadyClaimed(agent: Agent, messageId: string, seqBefore: number): boolean {
     try {
-      for (const event of agent.session.snapshotEvents(seqBefore as never)) {
-        const data = (event as { type?: string; data?: { message?: { id?: unknown } } })
-        if (data.type === 'user/message' && String(data.data?.message?.id) === messageId) return true
+      for (const event of agent.session.snapshotEvents(SessionLogOffset(seqBefore))) {
+        // Current DSH stores user/message as the UserMessage itself, not { message }.
+        if (event.type === 'user/message' && String(event.data.id) === messageId) return true
       }
     } catch {
       // older log windows: treat as not yet claimed
@@ -279,13 +279,10 @@ export class HostDshBridge implements DshBridgeLike {
   private replyAfter(agent: Agent, seqBefore: number): string {
     let reply = ''
     try {
-      for (const event of agent.session.snapshotEvents(seqBefore as never)) {
-        const e = event as { type?: string; data?: { message?: { content?: unknown } } }
-        if (e.type !== 'assistant/message') continue
-        const content = e.data?.message?.content
-        if (!Array.isArray(content)) continue
-        const text = content
-          .filter((b): b is { type: 'text'; text: string } => typeof b === 'object' && b !== null && (b as { type?: unknown }).type === 'text' && typeof (b as { text?: unknown }).text === 'string')
+      for (const event of agent.session.snapshotEvents(SessionLogOffset(seqBefore))) {
+        if (event.type !== 'assistant/message') continue
+        const text = event.data.message.content
+          .filter((b) => b.type === 'text')
           .map((b) => b.text)
           .join('\n')
           .trim()

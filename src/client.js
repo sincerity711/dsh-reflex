@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       const dismiss = async () => { if (dialog) dialog.close(); await post('dismiss').catch(() => {}) }
       const show = () => {
         if (!dialog) {
-          dialog = document.createElement('dialog'); dialog.className = 'reflex-setup'; dialog.setAttribute('aria-labelledby','reflex-setup-title')
+          dialog = document.createElement('dialog'); dialog.className = 'reflex-setup'; dialog.setAttribute('aria-labelledby','reflex-setup-title'); dialog.setAttribute('data-window-drag-exclude','')
           const title = document.createElement('h2'); title.id = 'reflex-setup-title'; title.textContent = text('setupTitle')
           const intro = document.createElement('p'); intro.textContent = text('setupIntro')
           const message = document.createElement('p'); message.dataset.part = 'message'; message.setAttribute('role','status'); message.setAttribute('aria-live','polite')

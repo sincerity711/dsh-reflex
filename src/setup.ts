@@ -60,7 +60,12 @@ export class ReflexSetup {
   private command(file: string, args: string[]): Promise<void> {
     if (this.stopped) return Promise.reject(new Error('Installer stopped'))
     return new Promise((resolve, reject) => {
-      const child = spawn(file, args, { env: { ...process.env, DSH_HOME: this.paths.dshHome }, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+      const env: NodeJS.ProcessEnv = { ...process.env, DSH_HOME: this.paths.dshHome }
+      if (file === process.execPath) {
+        // Desktop's process.execPath is Electron; run the bundled CLI with its Node runtime.
+        env.ELECTRON_RUN_AS_NODE = '1'
+      }
+      const child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
       this.child = child
       const append = (data: Buffer) => { this.log = (this.log + data.toString()).slice(-16000) }
       child.stdout.on('data', append); child.stderr.on('data', append)

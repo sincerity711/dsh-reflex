@@ -28,12 +28,18 @@ async function installer(existing?: string) {
 
 describe('first-run installation', () => {
   it('requires an explicit start, deduplicates starts, and preserves existing rules', async () => {
-    const { setup, rules, reconnect } = await installer('version: 1\nrules: []\n')
+    const { setup, paths, rules, reconnect } = await installer('version: 1\nrules: []\n')
     expect((await setup.status()).phase).toBe('idle')
     expect(mocks.spawn).not.toHaveBeenCalled()
     setup.start(); setup.start()
     await waitFor(async () => (await setup.status()).phase === 'installed', 3000)
     expect(mocks.spawn).toHaveBeenCalledTimes(2)
+    expect(mocks.spawn).toHaveBeenNthCalledWith(
+      2,
+      process.execPath,
+      [join(process.cwd(), 'lib/cli/dsh-reflex.js'), 'helper', 'install'],
+      expect.objectContaining({ env: expect.objectContaining({ DSH_HOME: paths.dshHome, ELECTRON_RUN_AS_NODE: '1' }) }),
+    )
     expect(await readFile(rules, 'utf8')).toBe('version: 1\nrules: []\n')
     expect(reconnect).toHaveBeenCalledOnce()
     await setup.stop()
