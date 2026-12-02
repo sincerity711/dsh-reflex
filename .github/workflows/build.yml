@@ -41,6 +41,7 @@ jobs:
           mkdir -p artifacts
           npm pack --pack-destination artifacts
           node scripts/check-package.mjs artifacts/*.tgz
+          node scripts/check-first-install.mjs artifacts/*.tgz
           mkdir -p "$RUNNER_TEMP/packed-reflex"
           tar -xzf artifacts/*.tgz -C "$RUNNER_TEMP/packed-reflex"
           swift build --package-path "$RUNNER_TEMP/packed-reflex/package/programs/browser"

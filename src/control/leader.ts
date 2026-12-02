@@ -6,7 +6,8 @@
 
 import { randomBytes } from 'node:crypto'
 import { open } from 'node:fs/promises'
-import { errorMessage, pidAlive, readJson, removePath, writeJsonAtomic } from '../util/fs.js'
+import { dirname } from 'node:path'
+import { ensurePrivateDir, errorMessage, pidAlive, readJson, removePath, writeJsonAtomic } from '../util/fs.js'
 import { sleep, type Logger } from '../util/misc.js'
 
 export interface LeaderInfo {
@@ -45,6 +46,9 @@ export class LeaderLock {
 
   /** One acquisition attempt. */
   async tryAcquire(): Promise<boolean> {
+    // LeaderWork starts only after acquisition, so a fresh install cannot rely on it
+    // to create the lock's parent. Keep this invariant local to every lock attempt.
+    await ensurePrivateDir(dirname(this.file))
     const current = await readJson<LeaderInfo>(this.file).catch(() => undefined)
     if (current?.token === this.token) {
       await writeJsonAtomic(this.file, this.info())

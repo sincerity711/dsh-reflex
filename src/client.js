@@ -105,12 +105,22 @@ window.__ModuleLoader__.load({
     const subscribeLocale = fn => locale.subscribe(fn)
     const localeSnapshot = () => locale.getSnapshot()
     const api = async (path, options) => {
-      let res
-      try { res = await fetch('/dsh-reflex/api' + path, options) } catch (_) { throw new Error('networkError') }
-      let data
-      try { data = await res.json() } catch (_) { throw new Error('unknownError') }
-      if (!res.ok) throw new Error(Object.hasOwn(dictionaries.en, data.code) ? data.code : 'unknownError')
-      return data
+      for (let attempt = 0; ; attempt++) {
+        let res
+        try { res = await fetch('/dsh-reflex/api' + path, options) } catch (_) { throw new Error('networkError') }
+        let data
+        try { data = await res.json() } catch (_) { throw new Error('unknownError') }
+        if (!res.ok) {
+          // Initial reads may race the leader's first acquisition. Do not replay
+          // writes, authorization errors, or an indefinitely passive instance.
+          if ((options?.method || 'GET').toUpperCase() === 'GET' && res.status === 503 && data.code === 'notLeader' && attempt < 4) {
+            await new Promise(resolve => setTimeout(resolve, 500))
+            continue
+          }
+          throw new Error(Object.hasOwn(dictionaries.en, data.code) ? data.code : 'unknownError')
+        }
+        return data
+      }
     }
     const muted = { color:'var(--dsw-alias-label-secondary)', fontSize:12, lineHeight:'18px' }
     const rowButton = { width:'100%', display:'flex', justifyContent:'space-between', gap:16, alignItems:'center', textAlign:'start', background:'transparent', color:'inherit', border:0, borderBottom:'0.5px solid var(--dsw-alias-border-l2)', padding:'12px 2px', cursor:'pointer', font:'inherit' }

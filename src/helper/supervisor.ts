@@ -103,21 +103,23 @@ export class HelperSupervisor extends EventEmitter<SupervisorEvents> {
       }
       try {
         const client = await this.connectOrLaunch()
-        if (client === undefined) continue
-        this._client = client
-        this.attempt = 0
-        this.lastError = undefined
-        this.setState('connected')
-        const closed = new Promise<string>((resolve) => client.once('close', (e) => resolve(e?.message ?? 'closed')))
-        this.emit('connected', client)
-        const reason = await Promise.race([closed, this.stoppedPromise()])
-        this._client = undefined
-        if (this.stopped) {
-          client.close()
-          return
+        if (client !== undefined) {
+          this._client = client
+          this.attempt = 0
+          this.lastError = undefined
+          this.setState('connected')
+          const closed = new Promise<string>((resolve) => client.once('close', (e) => resolve(e?.message ?? 'closed')))
+          this.emit('connected', client)
+          const reason = await Promise.race([closed, this.stoppedPromise()])
+          this._client = undefined
+          if (this.stopped) {
+            client.close()
+            return
+          }
+          this.options.logger.warn(`helper connection lost: ${reason}`)
+          this.emit('disconnected', reason)
         }
-        this.options.logger.warn(`helper connection lost: ${reason}`)
-        this.emit('disconnected', reason)
+        // A missing app also needs the wait below; installation/reset wakes it immediately.
       } catch (error) {
         this.lastError = errorMessage(error)
         this.options.logger.debug(`helper connect failed: ${this.lastError}`)
