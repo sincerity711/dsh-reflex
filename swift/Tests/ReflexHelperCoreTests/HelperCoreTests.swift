@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import XCTest
 
 @testable import ReflexHelperCore
@@ -85,6 +86,15 @@ final class ProgramManagerTests: XCTestCase {
 
   func status(_ id: String = "testprog") -> [String: JSON] {
     queue.sync { manager.statusJSON().array?.first { $0["id"]?.string == id }?.object ?? [:] }
+  }
+
+  func testInstalledManifestIncludesExecutableDigest() throws {
+    let executable = HelperPaths(dshHome: home).programsDir.appendingPathComponent("testprog").appendingPathComponent("testprog")
+    let bytes = try Data(contentsOf: executable)
+    let expected = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    let listed = queue.sync { manager.installedManifests().array?.first }
+    XCTAssertEqual(listed?["binaryDigest"]?.string, expected)
+    XCTAssertEqual(listed?["binarySize"]?.int, bytes.count)
   }
 
   func wait(_ what: String, timeout: Double = 10, _ cond: () -> Bool) {

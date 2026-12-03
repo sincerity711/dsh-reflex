@@ -39,7 +39,7 @@
 | `helper.requestAccess` | `{openSettings?}` | 弹出授权提示并打开系统设置 |
 | `helper.checkAccess` | | 用新的子进程检查授权（避开进程内缓存） |
 | `helper.shutdown` / `helper.relaunch` | | |
-| `programs.list` / `programs.rescan` | | 已安装程序的 manifest |
+| `programs.list` / `programs.rescan` | | 已安装程序的 manifest，附当前可执行文件的 `binarySize` 与 SHA-256 `binaryDigest` |
 | `programs.configure` | `{programs:[{id, enabled, required, config, grantedActions}], replaceAll}` | 下发期望状态 |
 | `programs.restart` | `{id}` | 清除失败状态并重启 |
 | `programs.devRun` | `{id, on}` | dev 模式：忽略“被规则引用 / App 在运行”两个条件（仍需已启用） |

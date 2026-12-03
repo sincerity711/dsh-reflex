@@ -5,7 +5,8 @@
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ReflexCore } from '../src/core.js'
@@ -150,10 +151,13 @@ describe.skipIf(!enabled || !existsSync(join(process.cwd(), 'swift/.build/debug/
     await copyFile(join(process.cwd(), 'swift/.build/debug/reflex-testprog'), join(dir, 'testprog'))
     const manifest = JSON.parse(execFileSync(join(dir, 'testprog'), ['--manifest'], { encoding: 'utf8' }))
     await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest))
+    const programBytes = await readFile(join(dir, 'testprog'))
+    const binaryDigest = createHash('sha256').update(programBytes).digest('hex')
     await mkdir(paths.stateDir, { recursive: true })
     await writeFile(join(paths.stateDir, 'programs.json'), JSON.stringify({ programs: { testprog: {
       enabled: true, grantedActions: [], config: {}, updatedAt: new Date().toISOString(),
-      confirmed: { apps: manifest.apps, capabilities: manifest.capabilities, actions: [], version: manifest.version, confirmedAt: new Date().toISOString() },
+      confirmed: { apps: manifest.apps, capabilities: manifest.capabilities, actions: [], version: manifest.version,
+        binarySize: programBytes.byteLength, binaryDigest, confirmedAt: new Date().toISOString() },
     } } }))
     await writeFile(paths.rulesFile, `
 version: 1
@@ -171,6 +175,7 @@ rules:
     const first = makeCore(paths)
     first.start()
     await waitFor(() => first.active?.supervisor.state === 'connected', 10_000)
+    expect((await first.active!.installedPrograms()).find((program) => program.id === 'testprog')?.binaryDigest).toBe(binaryDigest)
     // The rule references testprog, so the helper starts it (Finder is always running).
     const client = await devClient(paths)
     await waitFor(async () => (((await client.request('helper.status', {})) as any).programs as any[]).find((p) => p.id === 'testprog' && p.state === 'running'), 15_000)

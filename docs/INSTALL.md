@@ -102,7 +102,7 @@ dsh-reflex probe teams --speak
 
 ## 8. 启用 teams，跑完整闭环
 
-在 DSH 中：
+推荐在插件页面的 **Teams 会议监测** 区查看访问范围后点击启用；不用手输命令。命令行仍可用两步确认：
 
 ```
 /reflex program enable teams

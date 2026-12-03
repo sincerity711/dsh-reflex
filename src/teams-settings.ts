@@ -12,6 +12,8 @@ export interface TeamsSettings {
   model?: ModelSelection | null
   /** Empty/absent disables vault archiving. */
   archiveDirectory?: string
+  /** Explicit opt-in: publish this meeting's archive files to origin/main. */
+  archiveGitPush?: boolean
 }
 
 /** Settings are independent of rules.yaml: editing a scenario never rewrites custom rules. */
@@ -30,6 +32,7 @@ export class TeamsSettingsStore {
       lookbackMinutes: saved?.lookbackMinutes ?? 5,
       model: saved?.model ?? null,
       archiveDirectory: saved?.archiveDirectory ?? '',
+      archiveGitPush: saved?.archiveGitPush ?? false,
     }
   }
 
@@ -57,9 +60,11 @@ export class TeamsSettingsStore {
     if (!Number.isInteger(value.lookbackMinutes) || value.lookbackMinutes < 0 || value.lookbackMinutes > 60) throw new Error('回看时间必须是 0–60 分钟')
     if (value.model != null && (typeof value.model.provider !== 'string' || !value.model.provider.trim() || typeof value.model.model !== 'string' || !value.model.model.trim() || value.model.provider.length > 200 || value.model.model.length > 200 || (value.model.reasoningEffort !== undefined && (typeof value.model.reasoningEffort !== 'string' || value.model.reasoningEffort.length > 100)))) throw new Error('请选择有效的任务模型')
     if (value.archiveDirectory !== undefined && (typeof value.archiveDirectory !== 'string' || (value.archiveDirectory !== '' && !isAbsolute(value.archiveDirectory)))) throw new Error('归档目录必须是绝对路径或留空')
+    if (value.archiveGitPush !== undefined && typeof value.archiveGitPush !== 'boolean') throw new Error('archiveGitPush must be a boolean')
+    if (value.archiveGitPush && !value.archiveDirectory) throw new Error('Git publishing requires a meeting archive directory')
     await writeJsonAtomic(this.path, { prompt: value.prompt, workspace: value.workspace, lookbackMinutes: value.lookbackMinutes,
       model: value.model ? { provider: value.model.provider, model: value.model.model, ...(value.model.reasoningEffort ? { reasoningEffort: value.model.reasoningEffort } : {}) } : null,
-      archiveDirectory: value.archiveDirectory ?? '', })
+      archiveDirectory: value.archiveDirectory ?? '', archiveGitPush: value.archiveGitPush ?? false, })
   }
 }
 

@@ -1,7 +1,9 @@
 import { ReflexSetup } from './setup.js'
 /** ReflexCore: leader lock + (as leader) helper supervisor, event bus, rules, engine, control socket. */
 
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ControlServer } from './control/server.js'
 import { LeaderLock } from './control/leader.js'
@@ -66,6 +68,7 @@ export class LeaderWork {
   private menuTimer: ReturnType<typeof setInterval> | undefined
   menuLocale = 'en'
   installed: ProgramManifest[] = []
+  private readonly binaryDigestCache = new Map<string, { digest: string; size: number; mtimeMs: number; checkedAt: number }>()
   paused = false
   pausedAll = false
 
@@ -189,7 +192,7 @@ export class LeaderWork {
     const client = this.supervisor.client
     if (client === undefined) return
     try {
-      this.installed = (await client.request('programs.list', {})) as unknown as ProgramManifest[]
+      await this.fetchInstalledPrograms(client)
       let desired = this.programs.desired(this.installed, this.rules.rules)
       if (this.pausedAll) desired = desired.map((d) => ({ ...d, enabled: false }))
       await client.request('programs.configure', { programs: desired as unknown as JsonValue, replaceAll: true })
@@ -198,9 +201,35 @@ export class LeaderWork {
     }
   }
 
+  private async fetchInstalledPrograms(client: HelperClient): Promise<ProgramManifest[]> {
+    const installed = (await client.request('programs.list', {})) as unknown as ProgramManifest[]
+    const root = await realpath(this.o.paths.programsDir).catch(() => undefined)
+    this.installed = await Promise.all(installed.map(async (manifest) => {
+      if (typeof manifest.binaryDigest === 'string' && /^[0-9a-f]{64}$/.test(manifest.binaryDigest)) return manifest
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(manifest.id)) return manifest
+      try {
+        const base = root ?? await realpath(this.o.paths.programsDir)
+        const executable = await realpath(join(this.o.paths.programsDir, manifest.id, manifest.id))
+        const inside = relative(base, executable)
+        if (inside.startsWith('..') || isAbsolute(inside)) return manifest
+        const metadata = await stat(executable)
+        const cached = this.binaryDigestCache.get(manifest.id)
+        if (cached && cached.size === metadata.size && cached.mtimeMs === metadata.mtimeMs && Date.now() - cached.checkedAt < 60_000) {
+          return { ...manifest, binarySize: metadata.size, binaryDigest: cached.digest }
+        }
+        const digest = createHash('sha256').update(await readFile(executable)).digest('hex')
+        this.binaryDigestCache.set(manifest.id, { digest, size: metadata.size, mtimeMs: metadata.mtimeMs, checkedAt: Date.now() })
+        return { ...manifest, binarySize: metadata.size, binaryDigest: digest }
+      } catch {
+        return manifest
+      }
+    }))
+    return this.installed
+  }
+
   async installedPrograms(): Promise<ProgramManifest[]> {
     const client = this.supervisor.client
-    if (client !== undefined) this.installed = (await client.request('programs.list', {})) as unknown as ProgramManifest[]
+    if (client !== undefined) return this.fetchInstalledPrograms(client)
     return this.installed
   }
 

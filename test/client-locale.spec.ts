@@ -14,6 +14,12 @@ describe('Reflex client locale', () => {
     expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort())
     expect(dictionaries.en.settingsConflict).toContain('Refresh')
     expect(dictionaries.zh.settingsConflict).toContain('刷新')
+    expect(dictionaries.en.monitoringEnable).toContain('Enable')
+    expect(dictionaries.zh.monitoringEnable).toContain('开启')
+    expect(dictionaries.zh.monitoringTrustInfo).toContain('信任')
+    expect(dictionaries.en.monitoringDisable).toContain('Turn off')
+    expect(dictionaries.zh.monitoringAttach).toContain('恢复')
+    expect(dictionaries.zh.monitoringResumeRunsHelp).toContain('只恢复')
     expect(options).toMatchObject({ name: 'plugins.bundle.config', key: '@sincerity711/dsh-reflex', locale: 'dsh-reflex' })
   })
 

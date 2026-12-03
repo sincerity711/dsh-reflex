@@ -1,21 +1,27 @@
 /**
  * Plugin-side program state: which programs the user enabled and exactly which apps/capabilities/
  * actions they confirmed. A manifest asking for more than was confirmed is not run until the user
- * confirms again. Enabling happens only through the `/reflex` slash command (user input).
+ * confirms again. Enabling requires explicit user approval in the plugin UI or `/reflex` command.
  */
 
 import { join } from 'node:path'
 import type { RulesDocument } from '../rules/schema.js'
 import { programsReferenced } from '../rules/schema.js'
 import { readJson, writeJsonAtomic } from '../util/fs.js'
-import { shortHash, type JsonObject } from '../util/misc.js'
+import type { JsonObject } from '../util/misc.js'
+import { digestJson } from '../paths.js'
 import type { ProgramDesired, ProgramManifest } from './protocol.js'
+
+const hasBinaryIdentity = (manifest: ProgramManifest): boolean => typeof manifest.binaryDigest === 'string' && /^[0-9a-f]{64}$/.test(manifest.binaryDigest)
+const BINARY_IDENTITY_UNAVAILABLE = '无法校验本机程序二进制身份，请重新安装程序后重试'
 
 export interface Confirmation {
   readonly apps: readonly string[]
   readonly capabilities: readonly string[]
   readonly actions: readonly string[]
   readonly version: string
+  readonly binarySize?: number
+  readonly binaryDigest?: string
   readonly confirmedAt: string
 }
 
@@ -45,7 +51,7 @@ export interface ProgramView {
 
 export class ProgramsState {
   private state: StateFile = { programs: {} }
-  private readonly pending = new Map<string, { code: string; expires: number }>()
+  private readonly pending = new Map<string, { code: string; fingerprint: string; expires: number }>()
 
   constructor(private readonly stateDir: string, private readonly configOverrides: () => Record<string, JsonObject>) {}
 
@@ -68,12 +74,47 @@ export class ProgramsState {
 
   /** What the manifest asks for beyond the confirmation (empty = covered). */
   static expansion(m: ProgramManifest, c: Confirmation | undefined): string[] {
+    if (!hasBinaryIdentity(m)) return ['program binary identity unavailable']
     if (c === undefined) return ['not confirmed']
     const out: string[] = []
+    if (c.binaryDigest !== m.binaryDigest) out.push('program binary changed')
     for (const a of m.apps) if (!c.apps.includes(a)) out.push(`app ${a}`)
     for (const cap of m.capabilities) if (!c.capabilities.includes(cap)) out.push(`capability ${cap}`)
     for (const act of m.actions.map((a) => a.id)) if (!c.actions.includes(act)) out.push(`action ${act}`)
     return out
+  }
+
+  /** Binds an approval to exactly the manifest the user reviewed in the UI. */
+  static fingerprint(m: ProgramManifest): string {
+    return digestJson({ id: m.id, version: m.version, description: m.description, apps: m.apps, capabilities: m.capabilities,
+      actions: m.actions.map((a) => ({ id: a.id, description: a.description })), emits: m.emits, tasks: m.tasks,
+      config: m.config, protocolVersion: m.protocolVersion, stallTimeoutSec: m.stallTimeoutSec, lingerSec: m.lingerSec,
+      binarySize: m.binarySize ?? null, binaryDigest: m.binaryDigest ?? null })
+  }
+
+  private async saveEnabled(m: ProgramManifest, now: number): Promise<void> {
+    if (!hasBinaryIdentity(m)) throw new Error(BINARY_IDENTITY_UNAVAILABLE)
+    const prev = this.state.programs[m.id]
+    this.state.programs[m.id] = {
+      enabled: true,
+      confirmed: { apps: [...m.apps], capabilities: [...m.capabilities], actions: m.actions.map((a) => a.id), version: m.version,
+        ...(m.binarySize === undefined ? {} : { binarySize: m.binarySize }),
+        ...(m.binaryDigest === undefined ? {} : { binaryDigest: m.binaryDigest }), confirmedAt: new Date(now).toISOString() },
+      grantedActions: m.actions.map((a) => a.id),
+      config: prev?.config ?? {},
+      updatedAt: new Date(now).toISOString(),
+    }
+    await this.save()
+  }
+
+  /** Explicit UI approval; only call after displaying the full current access request. */
+  async confirmEnable(m: ProgramManifest, reviewed: boolean, fingerprint: string, now = Date.now()): Promise<{ enabled: boolean; text: string }> {
+    if (reviewed !== true) throw new Error('必须先查看并确认程序申请的访问范围')
+    if (fingerprint !== ProgramsState.fingerprint(m)) throw new Error('程序访问范围已变化，请刷新后重新查看')
+    if (!hasBinaryIdentity(m)) throw new Error(BINARY_IDENTITY_UNAVAILABLE)
+    this.pending.delete(m.id)
+    await this.saveEnabled(m, now)
+    return { enabled: true, text: `已启用 ${m.id} ${m.version}。` }
   }
 
   /** Desired state for the helper (enabled only when the confirmation covers the manifest). */
@@ -114,23 +155,16 @@ export class ProgramsState {
    * Second call with the code: enable. Codes expire after 10 minutes and are bound to the manifest.
    */
   async enable(m: ProgramManifest, code: string | undefined, now = Date.now()): Promise<{ enabled: boolean; text: string }> {
-    const fingerprint = shortHash(JSON.stringify({ id: m.id, version: m.version, apps: m.apps, capabilities: m.capabilities, actions: m.actions.map((a) => a.id), size: m.binarySize ?? 0 }), 8)
+    if (!hasBinaryIdentity(m)) throw new Error(BINARY_IDENTITY_UNAVAILABLE)
+    const fingerprint = ProgramsState.fingerprint(m)
     const pending = this.pending.get(m.id)
-    if (code !== undefined && pending !== undefined && pending.code === code && pending.expires > now) {
+    if (code !== undefined && pending !== undefined && pending.code === code && pending.fingerprint === fingerprint && pending.expires > now) {
       this.pending.delete(m.id)
-      const prev = this.state.programs[m.id]
-      this.state.programs[m.id] = {
-        enabled: true,
-        confirmed: { apps: [...m.apps], capabilities: [...m.capabilities], actions: m.actions.map((a) => a.id), version: m.version, confirmedAt: new Date(now).toISOString() },
-        grantedActions: m.actions.map((a) => a.id),
-        config: prev?.config ?? {},
-        updatedAt: new Date(now).toISOString(),
-      }
-      await this.save()
+      await this.saveEnabled(m, now)
       return { enabled: true, text: `已启用 ${m.id} ${m.version}。` }
     }
     const fresh = `${fingerprint.slice(0, 3)}${Math.floor(Math.random() * 900 + 100)}`
-    this.pending.set(m.id, { code: fresh, expires: now + 600_000 })
+    this.pending.set(m.id, { code: fresh, fingerprint, expires: now + 600_000 })
     const lines = [
       `程序 ${m.id} ${m.version} 申请：`,
       `- 读取的 App：${m.apps.join(', ')}`,

@@ -682,6 +682,7 @@ public final class ProgramManager: @unchecked Sendable {
     .array(slots.values.compactMap(\.installed).sorted { $0.id < $1.id }.compactMap { p in
       guard var j = try? JSON(encoding: p.manifest).object else { return nil }
       j["binarySize"] = JSON(p.binarySize)
+      j["binaryDigest"] = .string(p.binaryDigest)
       j["dir"] = .string(p.dir.path)
       return .object(j)
     })

@@ -16,6 +16,8 @@ import { startExternal } from './external.js'
 import { TERMINAL, summarize, type RunRecord, type RunStore, type RunSummary, type StepRecord } from './runs-store.js'
 import { previousTeamsRecords, type TeamsSettingsStore, type PreviousTeamsRecord } from '../teams-settings.js'
 import { archiveTeamsMeeting, parseSummaryReply, preserveTeamsCapture } from '../meeting-archive.js'
+import { publishMeeting } from '../meeting-git.js'
+import type { ArchiveResult } from '../meeting-archive.js'
 
 /** What the engine needs from the helper connection (mocked in tests). */
 export interface HelperPort {
@@ -498,6 +500,7 @@ export class Engine {
     const teamsSettings = rec.teamsSettings ?? (run.ruleId === 'teams-meeting-summary' && step.id === 'summarize' ? await this.o.teamsSettings?.read() : undefined)
     const archiveDirectory = teamsSettings?.archiveDirectory
     const archiveFiles: string[] = []
+    let completedArchive: ArchiveResult | undefined
     if (archiveDirectory) await preserveTeamsCapture(archiveDirectory, run)
     const common = {
       runId: run.runId, ruleId: run.ruleId, eventId: run.event.eventId, stepId: step.id, onBusy: step.onBusy,
@@ -544,6 +547,7 @@ export class Engine {
         await writeFileAtomic(join(stepDir, 'model-reply.md'), outcome.reply)
         const parsed = parseSummaryReply(outcome.reply, allowed)
         const archived = await archiveTeamsMeeting(archiveDirectory, run, this.o.store, parsed.previousRunIds, parsed.summary)
+        completedArchive = archived
         archiveFiles.push(...Object.values(archived))
         outcome = { ...outcome, reply: parsed.summary }
       } else {
@@ -567,9 +571,23 @@ export class Engine {
         }
       }
     }
+    let gitResult: JsonObject | undefined
+    if (teamsSettings?.archiveGitPush && archiveDirectory && completedArchive && outcome.status === 'ok') {
+      const gitFile = join(stepDir, 'git.json')
+      try {
+        gitResult = { ...await publishMeeting(archiveDirectory, completedArchive, run.runId, signal) }
+      } catch (error) {
+        const message = errorMessage(error)
+        gitResult = { error: message }
+        outcome = { ...outcome, status: 'error', error: `Meeting minutes saved; Git commit/push failed: ${message}` }
+      }
+      await writeJsonAtomic(gitFile, gitResult)
+      files.push(gitFile)
+    }
     return {
       status: outcome.status, files,
       output: {
+        ...(gitResult ? { git: gitResult } : {}),
         ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
         ...(outcome.reply === undefined ? {} : { replyChars: outcome.reply.length, replyFile: join(stepDir, 'reply.md') }),
       },

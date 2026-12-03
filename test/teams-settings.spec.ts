@@ -19,6 +19,7 @@ describe('Teams scenario settings', () => {
     const initial = await settings.read()
     expect(initial.model).toBeNull()
     expect(initial.archiveDirectory).toBe('')
+    expect(initial.archiveGitPush).toBe(false)
     expect(initial.workspace).toBe(root)
     expect(initial.prompt).toContain('predominant language of the meeting')
     expect(initial.prompt).not.toContain('Write meeting minutes in English')
@@ -41,7 +42,7 @@ describe('Teams scenario settings', () => {
   })
   it('keeps the explicit setup model and archive directory across reloads', async () => {
     const { root, settings } = await setup()
-    const saved = { ...(await settings.read()), model: { provider: 'p', model: 'chosen' }, archiveDirectory: join(root, 'Meetings') }
+    const saved = { ...(await settings.read()), model: { provider: 'p', model: 'chosen' }, archiveDirectory: join(root, 'Meetings'), archiveGitPush: true }
     await settings.save(saved)
     expect(await new TeamsSettingsStore(root, root, '/other').read()).toEqual(saved)
   })

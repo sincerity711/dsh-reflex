@@ -65,6 +65,24 @@ describe('engine: program result decides whether DSH is called', () => {
     expect(await readFile(join(run.dir, 'summary.md'), 'utf8')).toBe('## 摘要\n真正的纪要')
   })
 
+  it('keeps saved minutes and records Git failure when publishing cannot run', async () => {
+    const h = await harness(MEETING_RULES)
+    const settings = new TeamsSettingsStore(h.dir, process.cwd(), h.dir)
+    const archiveDirectory = join(h.dir, 'Meetings')
+    await settings.save({ ...(await settings.read()), archiveDirectory, archiveGitPush: true })
+    h.engine = new Engine({ store: h.store, rules: () => h.rules, helper: h.helper, bridge: h.bridge, logger: silentLogger, config: h.config, teamsSettings: settings })
+    h.bridge.outcome = () => ({ status: 'ok', reply: '<!-- reflex-merge: [] -->\n## Summary\nSaved minutes' })
+    const runId = await startMeeting(h)
+    const task = await waitFor(() => h.helper.started[0])
+    const recordPath = join(task.dir, 'record.md'); await writeFile(recordPath, 'captions')
+    await h.engine.onTaskResult(result(task.taskId, 'ok', { output: { recordPath } }))
+    const run = await waitRunDone(h, runId)
+    expect(run.status).toBe('failed')
+    expect(run.steps['summarize']?.error).toContain('minutes saved; Git commit/push failed')
+    expect(await readFile(join(run.dir, 'summary.md'), 'utf8')).toBe('## Summary\nSaved minutes')
+    expect(JSON.parse(await readFile(join(run.dir, 'summarize', 'git.json'), 'utf8')).error).toContain('rev-parse failed')
+  })
+
   it('retains the original transcript in the vault when model delivery fails', async () => {
     const h = await harness(MEETING_RULES)
     const settings = new TeamsSettingsStore(h.dir, process.cwd(), h.dir)

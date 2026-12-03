@@ -58,6 +58,7 @@ export interface ProgramManifest {
   readonly stallTimeoutSec: number
   readonly lingerSec: number
   readonly binarySize?: number
+  readonly binaryDigest?: string
   readonly dir?: string
 }
 
