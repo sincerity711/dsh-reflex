@@ -56,7 +56,7 @@ jobs:
         run: |
           set -- artifacts/*.tgz
           [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "Expected exactly one .tgz asset"; exit 1; }
-          TGZ="$1"
+          TGZ="$(realpath "$1")"
           tar -xzf "$TGZ" package/package.json
           PKG_NAME="@sincerity711/dsh-reflex"
           PKG_VERSION="$(node --input-type=module -e '
