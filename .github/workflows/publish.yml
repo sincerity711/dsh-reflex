@@ -12,11 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Existing built release tag, e.g. v0.1.0
+        description: Existing built release tag, e.g. v0.1.8
         required: true
         type: string
-  release:
-    types: [published]
 
 permissions:
   contents: read
@@ -28,27 +26,67 @@ concurrency:
 
 jobs:
   publish:
-    # Enable after the initial npm publish and Trusted Publisher configuration.
-    if: github.event_name == 'workflow_dispatch' || vars.NPM_PUBLISH_ENABLED == 'true'
-    runs-on: macos-15
+    if: github.event_name == 'workflow_dispatch' || vars.NPM_PUBLISH_ENABLED != 'false'
+    runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 15
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          registry-url: https://registry.npmjs.org
+      - name: Ensure npm supports OIDC Trusted Publishing
+        run: |
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            const [maj, min, pat] = execFileSync("npm", ["-v"], { encoding: "utf8" }).trim().split(".").map(Number);
+            if (maj < 11 || (maj === 11 && (min < 5 || (min === 5 && pat < 1)))) {
+              execFileSync("npm", ["install", "-g", "npm@^11.5.1"], { stdio: "inherit" });
+            }
+          '
       - name: Download tested release package
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.version || github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.version }}
         run: gh release download "$RELEASE_TAG" --pattern '*.tgz' --dir artifacts
       - name: Verify version and publish
         env:
-          RELEASE_TAG: ${{ inputs.version || github.event.release.tag_name }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_TAG: ${{ inputs.version }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          tar -xzf artifacts/*.tgz package/package.json
-          node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("package/package.json")); if(p.name!=="@sincerity711/dsh-reflex" || `v${p.version}`!==process.env.RELEASE_TAG) throw new Error("Release package identity mismatch")'
-          npm publish artifacts/*.tgz --access public --provenance
+          set -- artifacts/*.tgz
+          [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "Expected exactly one .tgz asset"; exit 1; }
+          TGZ="$1"
+          tar -xzf "$TGZ" package/package.json
+          PKG_NAME="@sincerity711/dsh-reflex"
+          PKG_VERSION="$(node --input-type=module -e '
+            import fs from "node:fs";
+            const p = JSON.parse(fs.readFileSync("package/package.json", "utf8"));
+            if (p.name !== "@sincerity711/dsh-reflex" || `v${p.version}` !== process.env.RELEASE_TAG) {
+              throw new Error(`Release package identity mismatch: ${p.name}@${p.version} vs ${process.env.RELEASE_TAG}`);
+            }
+            process.stdout.write(p.version);
+          ')"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
+            chmod 600 "$RUNNER_TEMP/.npmrc"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
+          fi
+          if npm view "$PKG_NAME@$PKG_VERSION" version --json > "$RUNNER_TEMP/npm-view.json" 2> "$RUNNER_TEMP/npm-view.err"; then
+            echo "$PKG_NAME@$PKG_VERSION already published; skipping"
+            exit 0
+          fi
+          if node --input-type=module -e '
+            import fs from "node:fs";
+            const out = fs.readFileSync(process.argv[1], "utf8");
+            const err = fs.readFileSync(process.argv[2], "utf8");
+            let code;
+            try { code = JSON.parse(out).error?.code; } catch {}
+            if (code === "E404" || /\bE404\b/.test(err)) process.exit(0);
+            process.exit(1);
+          ' "$RUNNER_TEMP/npm-view.json" "$RUNNER_TEMP/npm-view.err"; then
+            npm publish "$TGZ" --access public --provenance
+          else
+            cat "$RUNNER_TEMP/npm-view.json" "$RUNNER_TEMP/npm-view.err" >&2
+            exit 1
+          fi
