@@ -17,9 +17,10 @@ v0.1.7 会在获取主实例锁之前自动创建私有运行目录，干净安�
 ```bash
 cd ~/projects/dsh-reflex
 npm install && npm run build
+npm run skills:init   # 可选：在仓库级 .agents/skills/dsh-plugin-dev 拉取/更新 DSH 插件开发 Skill
 ```
 
-`npm install` 的 `prepare` 会编译到 `lib/`。CLI 入口是 `node lib/cli/dsh-reflex.js`；`npm link` 后也可以直接用 `dsh-reflex`。下文都写成 `dsh-reflex`。
+`npm install` 的 `prepare` 会编译到 `lib/`。CLI 入口是 `node lib/cli/dsh-reflex.js`；`npm link` 后也可以直接用 `dsh-reflex`。下文都写成 `dsh-reflex`。如需使用仓库级 DSH 开发文档 Skill，`.agents/skills/dsh-plugin-dev` 已随仓库提供，也随时可用 `npm run skills:init`（`./scripts/init-skills.sh`）从上游同步。
 
 ## 2. 签名身份（只需一次）
 

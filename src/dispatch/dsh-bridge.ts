@@ -64,6 +64,7 @@ export interface DshBridgeLike {
   deliver(delivery: DshDelivery, progress: (p: DeliveryProgress) => Promise<void>): Promise<DshOutcome>
   readonly available: boolean
   modelCatalog?(): Promise<{ current: ModelSelection; models: { provider: string; model: string; name: string }[]; unavailableProviders: string[] }>
+  modelReasoning?(provider: string, model: string): Promise<{ efforts: { id: string; name: string; description?: string }[]; defaultEffort?: string } | null>
 }
 
 /** Maximum reflex messages waiting (not yet claimed) per session. */
@@ -96,6 +97,20 @@ export class HostDshBridge implements DshBridgeLike {
       else unavailableProviders.push(providers[i]!.id)
     })
     return { current: this.ctx.agentDefaultModel.currentSelection(), models, unavailableProviders }
+  }
+
+  async modelReasoning(provider: string, model: string) {
+    try {
+      const info = await this.ctx.llm.resolveModelInfo(provider, model)
+      const reasoning = (info as { reasoning?: { efforts: readonly { id: string; name: string; description?: string }[]; defaultEffort?: string } } | undefined)?.reasoning
+      if (!reasoning) return null
+      return {
+        efforts: reasoning.efforts.map((effort) => ({ id: effort.id, name: effort.name, ...(effort.description ? { description: effort.description } : {}) })),
+        ...(reasoning.defaultEffort ? { defaultEffort: reasoning.defaultEffort } : {}),
+      }
+    } catch {
+      return null
+    }
   }
 
   async deliver(d: DshDelivery, progress: (p: DeliveryProgress) => Promise<void>): Promise<DshOutcome> {

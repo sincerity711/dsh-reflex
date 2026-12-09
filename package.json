@@ -1,18 +1,21 @@
 {
   "name": "@sincerity711/dsh-reflex",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Turn macOS UI events into DSH actions: a native Accessibility helper, ReflexKit Swift programs, and a DSH plugin with rules.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "icon": "./assets/plugin-icon.svg",
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
     "./package.json": "./package.json",
-    "./client": "./lib/client.js"
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/plugin-icon.svg"
   },
   "bin": {
     "dsh-reflex": "lib/cli/dsh-reflex.js"
@@ -44,15 +47,18 @@
     "docs/PROTOCOL.md",
     "docs/ARCHITECTURE.md",
     "docs/TEAMS.md",
-    "assets/Reflex.icns"
+    "assets/Reflex.icns",
+    "assets/plugin-icon.svg",
+    "locale/*.json"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && cp src/client.js lib/client.js",
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs=>fs.copyFileSync('src/client.js','lib/client.js'))\"",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check": "npm run typecheck && npm run test && npm run build",
     "test:swift": "cd swift && swift test",
-    "prepare": "npm run build",
+    "skills:init": "bash scripts/init-skills.sh",
+    "prepare": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs=>fs.copyFileSync('src/client.js','lib/client.js'))\"",
     "prepack": "npm run build"
   },
   "engines": {
@@ -63,6 +69,7 @@
     "darwin"
   ],
   "dsh": {
+    "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
     },

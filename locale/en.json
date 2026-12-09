@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH Reflex",
+    "description": "Turns macOS UI events into rules and DSH actions using a native Accessibility helper and ReflexKit monitors (such as Teams meeting caption capture and automatic summaries). Open this plugin page to install the helper, grant Accessibility access, enable monitors after reviewing requested app permissions, and configure scenarios, programs, rules, and plugin settings. macOS only; enabled monitors run locally outside the DSH sandbox. Turning monitoring or the plugin off stops future detection while preserving saved records."
+  }
+}

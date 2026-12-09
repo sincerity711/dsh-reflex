@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { RulesDocument } from '../rules/schema.js'
 import { programsReferenced } from '../rules/schema.js'
 import { readJson, writeJsonAtomic } from '../util/fs.js'
-import type { JsonObject } from '../util/misc.js'
+import type { JsonObject, JsonValue } from '../util/misc.js'
 import { digestJson } from '../paths.js'
 import type { ProgramDesired, ProgramManifest } from './protocol.js'
 
@@ -70,6 +70,49 @@ export class ProgramsState {
 
   get(id: string): ProgramState | undefined {
     return this.state.programs[id]
+  }
+
+  overridesFor(id: string): JsonObject {
+    return { ...(this.configOverrides()[id] ?? {}) }
+  }
+
+  /** Validate and save UI-edited per-program config overrides in state/programs.json. */
+  async setConfig(id: string, manifest: ProgramManifest, nextConfig: JsonObject, now = Date.now()): Promise<JsonObject> {
+    if (typeof nextConfig !== 'object' || nextConfig === null || Array.isArray(nextConfig)) throw new Error('invalidProgramConfig')
+    const sanitized: Record<string, JsonValue> = {}
+    for (const [key, value] of Object.entries(nextConfig)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+      if (value === undefined) continue
+      const def = manifest.config[key]
+      if (typeof def === 'boolean') {
+        if (typeof value !== 'boolean') throw new Error('invalidProgramConfig')
+      } else if (typeof def === 'number') {
+        if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('invalidProgramConfig')
+      } else if (typeof def === 'string') {
+        if (typeof value !== 'string') throw new Error('invalidProgramConfig')
+      } else if (Array.isArray(def)) {
+        if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) throw new Error('invalidProgramConfig')
+      }
+      sanitized[key] = value
+    }
+    const prev = this.state.programs[id]
+    this.state.programs[id] = {
+      enabled: prev?.enabled ?? false,
+      ...(prev?.confirmed ? { confirmed: prev.confirmed } : {}),
+      grantedActions: prev?.grantedActions ?? [],
+      config: sanitized,
+      updatedAt: new Date(now).toISOString(),
+    }
+    await this.save()
+    return sanitized
+  }
+
+  async resetConfig(id: string, now = Date.now()): Promise<void> {
+    const prev = this.state.programs[id]
+    if (!prev) return
+    prev.config = {}
+    prev.updatedAt = new Date(now).toISOString()
+    await this.save()
   }
 
   /** What the manifest asks for beyond the confirmation (empty = covered). */

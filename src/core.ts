@@ -61,6 +61,8 @@ export class LeaderWork {
   readonly eventLog: EventLog
   readonly setup: ReflexSetup
   readonly teamsSettings: TeamsSettingsStore
+  get settings(): CoreSettings { return this.o.settings }
+  get packageRoot(): string { return this.o.packageRoot }
   private readonly seen: SeenEvents
   private control: ControlServer | undefined
   private resumed = false

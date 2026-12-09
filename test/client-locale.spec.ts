@@ -8,9 +8,11 @@ describe('Reflex client locale', () => {
     const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
     runInNewContext(source, { window: { __ModuleLoader__: { load: ({ factory }: any) => { plugin = factory(() => ({})) } } }, fetch: async () => ({ ok: true, json: async () => ({}) }), setTimeout, clearTimeout })
     let dictionaries: any, options: any
-    const ctx = { locale: { register: (_name: string, data: any) => { dictionaries = data }, getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} }, effect: (f: () => void) => f(), slots: { inject: (_name: string, f: () => void) => f(), register: (o: any) => { options = o } } }
+    const registered: any[] = []
+    const ctx = { locale: { register: (_name: string, data: any) => { dictionaries = data }, getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} }, effect: (f: () => void) => f(), slots: { inject: (_name: string, f: () => void) => f(), register: (o: any) => { options = o; registered.push(o) } } }
     plugin.apply(ctx)
     expect(plugin.inject).toContain('locale')
+    expect(source).not.toContain('@deepseek-ai/dsh-client-ui-primitives')
     expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort())
     expect(dictionaries.en.settingsConflict).toContain('Refresh')
     expect(dictionaries.zh.settingsConflict).toContain('刷新')
@@ -20,6 +22,7 @@ describe('Reflex client locale', () => {
     expect(dictionaries.en.monitoringDisable).toContain('Turn off')
     expect(dictionaries.zh.monitoringAttach).toContain('恢复')
     expect(dictionaries.zh.monitoringResumeRunsHelp).toContain('只恢复')
+    expect(registered.map((r) => r.name)).toEqual(['plugins.bundle.activation', 'plugins.row.config', 'plugins.bundle.config'])
     expect(options).toMatchObject({ name: 'plugins.bundle.config', key: '@sincerity711/dsh-reflex', locale: 'dsh-reflex' })
   })
 

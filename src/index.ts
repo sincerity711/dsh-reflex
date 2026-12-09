@@ -15,7 +15,7 @@ import { HostDshBridge } from './dispatch/dsh-bridge.js'
 import { reflexPaths } from './paths.js'
 import { errorMessage, expandHome } from './util/fs.js'
 import { parseDuration, type JsonObject, type Logger } from './util/misc.js'
-import { makeReflexHandler, REFLEX_API_PREFIX } from './control/web.js'
+import { makeReflexHandler, REFLEX_API_PREFIX, type HostConfigEditorPort } from './control/web.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 export { ReflexCore, LeaderWork } from './core.js'
@@ -53,19 +53,38 @@ export interface Config {
   readonly programs?: Record<string, JsonObject>
 }
 
+const DURATION_PATTERN = /^\s*\d+(?:\.\d+)?\s*(ms|s|m|h|d)?\s*$/
+
 export const Config: z<Config> = z.object({
   autoLaunchHelper: z.boolean().default(true).description('Launch DSH Reflex Helper.app when it is not running.'),
-  helperIdleExitSec: z.number().min(0).default(600).description('Helper exits after this many idle seconds (no clients, no tasks).'),
+  helperIdleExitSec: z.number().min(0).default(600).description('Helper exits after this many idle seconds (0 disables idle exit).'),
   rulesFile: z.string().description('Rules file. Default: $DSH_HOME/reflex/rules.yaml'),
   workspacePath: z.string().description('Workspace for reflex DSH sessions. Default: $DSH_HOME/reflex/data'),
   allowedFileRoots: z.array(z.string()).description('Directories whose files may be referenced in dsh steps. Default: the reflex data dir.'),
   stopGraceSec: z.number().min(1).default(60).description('Grace period for a task to finish after a stop signal.'),
-  defaultTaskTimeout: z.string().default('12h'),
-  defaultRunTimeout: z.string().default('5m'),
-  defaultDshTimeout: z.string().default('30m'),
+  defaultTaskTimeout: z.string().pattern(DURATION_PATTERN).default('12h').description('Default timeout for program task steps (e.g. 12h, 30m).'),
+  defaultRunTimeout: z.string().pattern(DURATION_PATTERN).default('5m').description('Default timeout for external run steps (e.g. 5m, 30s).'),
+  defaultDshTimeout: z.string().pattern(DURATION_PATTERN).default('30m').description('Default timeout for DSH session steps (e.g. 30m, 1h).'),
   retentionDays: z.number().min(1).default(30).description('Keep finished runs and event logs this many days.'),
   programs: z.dict(z.dict(z.any())).default({}).description('Per-program config overrides, e.g. { teams: { leaveGraceSec: 180 } }.'),
 }) as unknown as z<Config>
+
+export function resolveConfigDefaults(dshHome: string): Required<Config> {
+  const paths = reflexPaths(dshHome)
+  return {
+    autoLaunchHelper: true,
+    helperIdleExitSec: 600,
+    rulesFile: paths.rulesFile,
+    workspacePath: paths.dataDir,
+    allowedFileRoots: [paths.dataDir],
+    stopGraceSec: 60,
+    defaultTaskTimeout: '12h',
+    defaultRunTimeout: '5m',
+    defaultDshTimeout: '30m',
+    retentionDays: 30,
+    programs: {},
+  }
+}
 
 function readVersion(): string {
   try {
@@ -77,18 +96,63 @@ function readVersion(): string {
 
 export function resolveSettings(config: Config, dshHome: string): CoreSettings {
   const paths = reflexPaths(dshHome)
+  const rulesFile = config.rulesFile?.trim()
+  const workspacePath = config.workspacePath?.trim()
+  const allowedRoots = config.allowedFileRoots?.map((item) => item.trim()).filter(Boolean)
   return {
     autoLaunchHelper: config.autoLaunchHelper ?? true,
     helperIdleExitSec: config.helperIdleExitSec ?? 600,
-    rulesFile: config.rulesFile ? expandHome(config.rulesFile) : paths.rulesFile,
-    workspacePath: config.workspacePath ? expandHome(config.workspacePath) : paths.dataDir,
-    allowedFileRoots: (config.allowedFileRoots?.length ? config.allowedFileRoots : [paths.dataDir]).map(expandHome),
+    rulesFile: rulesFile ? expandHome(rulesFile) : paths.rulesFile,
+    workspacePath: workspacePath ? expandHome(workspacePath) : paths.dataDir,
+    allowedFileRoots: (allowedRoots?.length ? allowedRoots : [paths.dataDir]).map(expandHome),
     stopGraceMs: (config.stopGraceSec ?? 60) * 1000,
     defaultTaskTimeoutMs: parseDuration(config.defaultTaskTimeout ?? '12h'),
     defaultRunTimeoutMs: parseDuration(config.defaultRunTimeout ?? '5m'),
     defaultDshTimeoutMs: parseDuration(config.defaultDshTimeout ?? '30m'),
     retentionDays: config.retentionDays ?? 30,
     programConfig: config.programs ?? {},
+  }
+}
+
+interface RawConfigEditorEntry {
+  readonly options?: { readonly id?: string }
+  readonly fiber?: unknown
+}
+
+interface RawConfigEditor {
+  readonly documentPath?: string
+  configuration(): Array<{ entry: RawConfigEditorEntry; inherited: Record<string, unknown>; override: Record<string, unknown> }>
+  edit(entry: RawConfigEditorEntry, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>): Promise<void>
+}
+
+function makeConfigEditorPort(ctx: Context, rawConfig: Config): HostConfigEditorPort {
+  const resolveEntry = () => {
+    const editor = ctx.get('configEditor' as never) as RawConfigEditor | undefined
+    const fiber = (ctx as { fiber?: { entry?: RawConfigEditorEntry } }).fiber
+    const ownEntry = fiber?.entry
+    if (!editor) return { editor: undefined, record: undefined, reason: 'configEditorUnavailable' as const }
+    if (!ownEntry) return { editor, record: undefined, reason: 'configEntryUnavailable' as const }
+    const record = editor.configuration().find((item) => item.entry === ownEntry || (ownEntry.options?.id && item.entry.options?.id === ownEntry.options.id))
+    if (!record) return { editor, record: undefined, reason: 'configEntryUnavailable' as const }
+    return { editor, record, reason: undefined }
+  }
+  return {
+    read: () => {
+      const { editor, record, reason } = resolveEntry()
+      return {
+        editable: reason === undefined,
+        ...(reason ? { reason } : {}),
+        ...(editor?.documentPath ? { documentPath: editor.documentPath } : {}),
+        rawConfig: { ...(rawConfig as Record<string, unknown>) },
+        inherited: record?.inherited ?? {},
+        override: record?.override ?? {},
+      }
+    },
+    update: async (next: Record<string, unknown>) => {
+      const { editor, record, reason } = resolveEntry()
+      if (!editor || !record) throw new Error(reason ?? 'configEditorUnavailable')
+      await editor.edit(record.entry, () => next)
+    },
   }
 }
 
@@ -119,12 +183,13 @@ export function apply(ctx: Context, config: Config): void {
       await core.stop().catch((error: unknown) => logger.warn(`dsh-reflex: stop failed: ${errorMessage(error)}`))
     }
   }, 'dsh-reflex.core')
+  const configEditor = makeConfigEditorPort(ctx, config)
   ctx.inject(['webServer', 'connection'], webCtx => {
     const web = webCtx.get('webServer') as { register(route: { kind: 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> }): () => void }
     const connection = webCtx.get('connection') as { requestRejection(req: IncomingMessage): number | undefined }
-    webCtx.effect(() => web.register({ kind: 'prefix', path: REFLEX_API_PREFIX, handler: makeReflexHandler(core, req => connection.requestRejection(req)) }), 'dsh-reflex.web')
+    webCtx.effect(() => web.register({ kind: 'prefix', path: REFLEX_API_PREFIX, handler: makeReflexHandler(core, req => connection.requestRejection(req), configEditor) }), 'dsh-reflex.web')
   })
-  ctx.commands.register({
+  ctx.effect(() => ctx.commands.register({
     name: 'reflex',
     description: 'dsh-reflex: status, pause/resume, rules, runs, programs (no model involved)',
     input: { hint: 'status | pause [--all] | resume | rules | runs | program … | help' },
@@ -133,6 +198,6 @@ export function apply(ctx: Context, config: Config): void {
       const r = await runReflexCommand(core, invocation.rawInput)
       return r.kind === 'success' ? { kind: 'success', text: r.text } : { kind: 'error', text: r.text }
     },
-  })
+  }), 'dsh-reflex.command')
 
 }

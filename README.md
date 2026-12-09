@@ -39,13 +39,16 @@ dsh-reflex 插件（DSH 内）── 规则 → 调度：task（程序任务）/
 
 ```bash
 npm install && npm run build
+npm run skills:init                          # 可选：拉取/更新仓库级 DSH 插件开发 Skill 到 .agents/skills/dsh-plugin-dev
 ./scripts/setup-local-signing.sh            # 只需一次，会要求输入登录密码
 node lib/cli/dsh-reflex.js helper install   # 编译、签名、安装 helper 和内置程序
 node lib/cli/dsh-reflex.js helper access    # 在系统设置里打开 DSH Reflex Helper
 node lib/cli/dsh-reflex.js selftest         # 验证程序子进程能用 helper 的授权
 ```
 
-然后在 DSH 中挂载插件、写规则（[examples/rules](examples/rules)），用 `/reflex status` 查看状态，`/reflex program enable teams` 启用 teams 程序。
+仓库已在 `.agents/skills/dsh-plugin-dev/` 收录 DSH 插件开发 Skill（来自 `green-dalii/dsh-plugin-dev-skill`），Agent 打开仓库即可自动加载；运行 `npm run skills:init`（即 `./scripts/init-skills.sh`）可从上游拉取或更新到最新版本（该目录不打入 npm 发行包）。
+
+然后在 DSH 中挂载插件、在 UI 的 **Plugins → DSH Reflex**（或直接编辑规则）中完成配置，用 `/reflex status` 查看状态，`/reflex program enable teams` 启用 teams 程序。
 
 ## 文档
 
@@ -74,9 +77,17 @@ v0.1.6 起要求 DSH `>=0.2.2-rc.5 <0.3.0-0`，已对照 DSH Desktop **0.2.2-rc.
 
 v0.1.7 修复全新安装的启动顺序：获取主实例锁之前自动创建私有运行目录，不再需要手动创建 `$DSH_HOME/reflex/run`。助手未安装时等待而非忙循环，安装完成立即重试连接；页面会有限重试启动期间的读取请求。发行检查会解压真实安装包，从完全不存在的数据目录启动并验证安装接口及重启。原生助手仍需在“安装与权限”中显式安装，Swift 6、macOS 签名确认及辅助功能授权仍是前提。
 
-### Desktop 场景设置与会议记录
+### Desktop 全量 UI 配置与会议记录
 
-在 Desktop 的 **Plugins → dsh-reflex → 配置与执行记录** 中，选择 Teams 会议，可设置总结提示词、DSH 会话工作目录和同名会议回看时间（默认 5 分钟，0 表示关闭）。保存只影响该场景，不改写 `rules.yaml`。在执行记录中可查看字幕、采集缺口、发送给 DSH 的提示词、纪要和原始日志。设置存放在 `$DSH_HOME/reflex/state/teams-settings.json`，执行记录遵循插件的保留期限。
+v0.1.9 起标准化了 DSH 插件清单（`dsh.manifestVersion: 1`、`locale/*.json`、`assets/plugin-icon.svg`、`plugins.bundle.activation` / `plugins.row.config` / `plugins.bundle.config` 槽位，移除对内部 `ui-primitives` 的直接 `require`），并在 **Plugins → DSH Reflex** 中提供五个完整配置标签页（无需手改 YAML / JSON）：
+
+- **触发场景**：查看 Teams 监测状态、进入 Teams 总结设置（自动任务模型与可选 `reasoningEffort`、提示词、工作目录、同名回看分钟数、归档目录与 **`archiveGitPush` 自动提交推送**开关）及会议执行详情。
+- **监测程序**：统一管理所有已安装 ReflexKit 程序（`teams`、`browser` 及自定义程序），支持查看申请的 App / 能力 / 动作后授权启用、停用、重启，以及按程序 manifest 动态编辑并热下发全部配置参数（或一键重置覆盖）。
+- **规则**：查看 `rules.yaml` 加载状态与错误，一键初始化默认规则、开关单条规则（保留原文件注释），或直接在线校验、保存并重载 `rules.yaml`。
+- **插件设置**：通过 DSH `ConfigEditor` 在 UI 直接配置 `cordis.patch.yml` 中的所有宿主参数（`autoLaunchHelper`、`helperIdleExitSec`、`rulesFile`、`workspacePath`、`allowedFileRoots`、`stopGraceSec`、`defaultTaskTimeout`、`defaultRunTimeout`、`defaultDshTimeout`、`retentionDays`），并在 `dsh-reflex` 行配置页同步提供。
+- **运行与控制**：查看主/被动实例与 helper 进程/辅助功能权限状态，执行暂停派发 / 全局暂停 / 恢复 / 重启助手，以及查看全部规则的运行记录并取消运行中的任务。
+
+旧版说明如下：在 Desktop 的 **Plugins → DSH Reflex → 配置与执行记录** 中，选择 Teams 会议，可设置总结提示词、DSH 会话工作目录和同名会议回看时间（默认 5 分钟，0 表示关闭）。保存只影响该场景，不改写 `rules.yaml`。在执行记录中可查看字幕、采集缺口、发送给 DSH 的提示词、纪要和原始日志。设置存放在 `$DSH_HOME/reflex/state/teams-settings.json`，执行记录遵循插件的保留期限。
 
 setup 还可选择自动任务的模型和会议归档目录。保存的 provider/model 用于此后的自动总结，不受 DSH 全局默认模型切换影响；升级前未选择模型的配置仍使用默认模型。归档目录留空时关闭归档；启用后由插件代码保存会议入口、`ai-summary.md` 和 `transcript.md`，原始采集文件保存在归档目录的 `_reflex-captures/<runId>/` 中，不随 Reflex 运行记录过期删除。模型始终只读，只生成纪要和要合并的候选 runId；程序复制完整原文、按时间拼接并以 runId 去重。确认连续的会议更新同一归档，同名独立会议或已有 Teams recap 会使用独立文件名。模型或归档失败会显示在执行记录，模型失败前已复制的原始字幕仍保留。可选的归档提示词范例见 `prompts/obsidian-meeting-summary.md`，日期使用运行机器的本地时区计算。
 
