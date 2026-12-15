@@ -1,6 +1,6 @@
 # 安装与实测
 
-环境：macOS 13+（开发机为 27.0.1 arm64）、Xcode / Swift 6、Node 24.9+，DSH `>=0.2.2-rc.5 <0.3.0-0`；当前验证目标为 DSH Desktop 0.2.2-rc.5。
+环境：macOS 13+（开发机为 27.0.1 arm64）、Xcode / Swift 6、Node 24.9+，DSH `>=0.3.0-rc.2 <0.4.0-0`；当前验证目标为 DSH 0.3.0-rc.2。
 
 ## 从 DSH 安装（推荐）
 

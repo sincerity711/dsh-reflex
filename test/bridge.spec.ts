@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { AssistantStreamAccumulator, createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session } from '@deepseek-ai/dsh-session-store'
+import { buildSessionHeader, checkSessionLog, SessionId } from '@deepseek-ai/dsh-session'
 import { HostDshBridge, type DshDelivery } from '../src/dispatch/dsh-bridge.js'
 import { silentLogger, sleep } from '../src/util/misc.js'
 
@@ -18,7 +20,9 @@ class FakeAgent {
   readonly session: Session
 
   constructor(readonly id: string) {
-    this.session = Session.create(SessionId(id))
+    const sid = SessionId(id)
+    const log = checkSessionLog(sid, buildSessionHeader(sid), undefined, undefined, 'create')
+    this.session = Session.fromData(new ArraySessionData(log, {} as never), { mode: 'create' })
   }
 
   readonly ctx = {
