@@ -70,8 +70,8 @@ rules:
   dsh:
     target: new                    # new | per-correlation | { session: <sessionId> }
     onBusy: queue                  # queue（followup 排到下一轮，不打断）| skip | new-session
-    agentPreset: reflex-summarizer # 插件自带：只读文件 + 搜索，无 shell、无 web
-    permissionPreset: read-only    # 默认 read-only
+    agentPreset: reflex-summarizer # 插件自带：工作区文件读写 + 搜索，无 shell、无 web
+    permissionPreset: workspace-write # 默认 workspace-write
     title: "会议纪要 · ${event.payload.title}"
     promptFile: builtin:meeting-summary   # 相对路径先找 rules 所在目录（及其 prompts/），再找插件 prompts/
     files: ["${steps.capture.output.recordPath}"]

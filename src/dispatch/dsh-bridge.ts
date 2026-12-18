@@ -172,10 +172,30 @@ export class HostDshBridge implements DshBridgeLike {
     return completion
   }
 
+  private resolvePermissionPreset(requested?: string): string {
+    const candidate = requested ?? 'workspace-write'
+    try {
+      this.ctx.permissionPresets.resolve(candidate)
+      return candidate
+    } catch (error) {
+      // Existing rules.yaml files copied from earlier releases may still request `read-only`,
+      // which is absent from DSH 0.3's default permission-presets table (workspace-write / danger-full-access).
+      if (candidate === 'read-only') {
+        try {
+          this.ctx.permissionPresets.resolve('workspace-write')
+          this.logger.warn('reflex: permission preset "read-only" is unavailable in this DSH host; falling back to "workspace-write"')
+          return 'workspace-write'
+        } catch {
+          // fall through to rethrow the original error
+        }
+      }
+      throw error
+    }
+  }
+
   private async createSession(d: DshDelivery): Promise<Agent> {
     const ctx = this.ctx
-    const permissionPreset = d.permissionPreset ?? 'read-only'
-    ctx.permissionPresets.resolve(permissionPreset)
+    const permissionPreset = this.resolvePermissionPreset(d.permissionPreset)
     const preset = await ctx.agentPresets.resolve(d.agentPreset)
     await using scope = await ctx.agentPresets.acquireScope(preset.id)
     void scope

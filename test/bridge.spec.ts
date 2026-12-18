@@ -84,9 +84,10 @@ class FakeAgent {
   }
 }
 
-function fakeCtx(existing: Map<string, FakeAgent>) {
+function fakeCtx(existing: Map<string, FakeAgent>, knownPresets: readonly string[] = ['workspace-write', 'danger-full-access']) {
   const created: FakeAgent[] = []
   const createOptions: any[] = []
+  const appliedPresets: string[] = []
   const ctx: any = {
     agents: {
       withoutInitiator: (fn: () => any) => fn(),
@@ -102,7 +103,15 @@ function fakeCtx(existing: Map<string, FakeAgent>) {
       resolveAgent: async (id: string) => (existing.has(id) ? { agent: existing.get(id) } : { error: { code: 'not-found', message: 'no session' } }),
     },
     sessions: { flush: async () => true },
-    permissionPresets: { resolve: () => ({}), set: () => undefined },
+    permissionPresets: {
+      resolve: (name: string) => {
+        if (!knownPresets.includes(name)) throw new Error(`permission: unknown preset "${name}" (known: ${knownPresets.join(', ')})`)
+        return {}
+      },
+      set: (_session: unknown, name: string) => {
+        appliedPresets.push(name)
+      },
+    },
     agentPresets: {
       resolve: async (id?: string) => ({ id: id ?? 'standard' }),
       acquireScope: async () => ({ key: 'k', [Symbol.asyncDispose]: async () => undefined }),
@@ -112,13 +121,13 @@ function fakeCtx(existing: Map<string, FakeAgent>) {
     agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
     sessionTitle: { rename: () => undefined },
   }
-  return { ctx, created, createOptions }
+  return { ctx, created, createOptions, appliedPresets }
 }
 
 function delivery(over: Partial<DshDelivery> = {}): DshDelivery {
   return {
     runId: 'R1', ruleId: 'rule', eventId: 'E1', stepId: 'summarize', target: { kind: 'new' }, onBusy: 'queue',
-    agentPreset: 'reflex-summarizer', permissionPreset: 'read-only', title: 't', prompt: 'summarize please',
+    agentPreset: 'reflex-summarizer', permissionPreset: 'workspace-write', title: 't', prompt: 'summarize please',
     workspacePath: '/tmp', timeoutMs: 5000, signal: new AbortController().signal, ...over,
   }
 }
@@ -254,5 +263,18 @@ describe('HostDshBridge', () => {
     const ok = await bridge.deliver(delivery({ target: { kind: 'session', sessionId: 'gone', fallbackToNew: true } }), async () => undefined)
     expect(ok.status).toBe('ok')
     expect(created).toHaveLength(1)
+  })
+
+  it('defaults to workspace-write, falls back from unavailable read-only, and rejects unknown presets', async () => {
+    const dshDefault = fakeCtx(new Map(), ['workspace-write', 'danger-full-access'])
+    const bridge = new HostDshBridge(dshDefault.ctx, silentLogger)
+    await bridge.deliver(delivery({ permissionPreset: undefined }), async () => undefined)
+    await bridge.deliver(delivery({ permissionPreset: 'read-only' }), async () => undefined)
+    expect(dshDefault.appliedPresets).toEqual(['workspace-write', 'workspace-write'])
+    await expect(bridge.deliver(delivery({ permissionPreset: 'nonexistent' }), async () => undefined)).rejects.toThrow('unknown preset "nonexistent"')
+
+    const withReadOnly = fakeCtx(new Map(), ['read-only', 'workspace-write', 'danger-full-access'])
+    await new HostDshBridge(withReadOnly.ctx, silentLogger).deliver(delivery({ permissionPreset: 'read-only' }), async () => undefined)
+    expect(withReadOnly.appliedPresets).toEqual(['read-only'])
   })
 })

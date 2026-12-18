@@ -57,7 +57,7 @@ describe('engine: program result decides whether DSH is called', () => {
     const run = await waitRunDone(h, runId)
     expect(run.status).toBe('succeeded')
     expect(h.bridge.calls[0]?.model).toEqual({ provider: 'saved-provider', model: 'saved-model' })
-    expect(h.bridge.calls[0]?.permissionPreset).toBe('read-only')
+    expect(h.bridge.calls[0]?.permissionPreset).toBe('workspace-write')
     expect(h.bridge.calls[0]?.prompt).toContain('do not create, rewrite or output a transcript')
     const files = run.steps['summarize']!.files!
     expect(await readFile(files.find(p => p.endsWith('/transcript.md'))!, 'utf8')).toBe(original)
@@ -113,7 +113,7 @@ describe('engine: program result decides whether DSH is called', () => {
     const call = h.bridge.calls[0]!
     expect(call.title).toBe('会议纪要 · Standup')
     expect(call.agentPreset).toBe('reflex-summarizer')
-    expect(call.permissionPreset).toBe('read-only')
+    expect(call.permissionPreset).toBe('workspace-write')
     expect(call.prompt).toContain(JSON.stringify(recordPath).slice(1, -1))
     expect(run.steps['summarize']?.files).toContain(join(run.dir, 'summary.md'))
   })

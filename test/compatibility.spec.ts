@@ -38,11 +38,13 @@ describe('DSH compatibility contract', () => {
     }
   })
 
-  it('keeps the summarizer tools read-only even when filesystem tool defaults change', () => {
+  it('configures the summarizer preset with workspace-writable filesystem tools and no shell or web tools', () => {
     const patch = parse(readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8'))
     const preset = patch[0].insert.find((entry: any) => entry.id === 'preset-reflex-summarizer')
+    const persona = preset.config.plugins.find((entry: any) => entry.name === '@deepseek-ai/dsh-persona')
+    expect(persona?.config?.includeRuntimeContext).toBe(true)
     const tools = preset.config.plugins.filter((entry: any) => entry.name.startsWith('@deepseek-ai/dsh-tool-'))
     expect(tools.map((entry: any) => entry.name)).toEqual(['@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search'])
-    expect(tools[0].config).toEqual({ write: false, edit: false, applyPatch: false })
+    expect(tools[0].config).toEqual({ write: true, edit: true, applyPatch: true })
   })
 })

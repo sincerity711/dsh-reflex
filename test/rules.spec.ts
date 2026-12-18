@@ -20,6 +20,8 @@ describe('rules validation', () => {
     const doc = parseRules(await readFile('examples/rules/teams-meeting-summary.yaml', 'utf8'))
     expect(doc.rules.map((r) => r.id)).toEqual(['teams-meeting-summary', 'captions-unavailable-notice'])
     expect(programsReferenced(doc.rules[0]!)).toEqual(['teams'])
+    const summarize = doc.rules[0]!.steps.find((s) => s.id === 'summarize')
+    expect(summarize?.kind === 'dsh' ? summarize.permissionPreset : undefined).toBe('workspace-write')
   })
 
   it('rejects templates in static positions (task, argv, prompt, promptFile, on)', () => {

@@ -505,7 +505,7 @@ export class Engine {
     const common = {
       runId: run.runId, ruleId: run.ruleId, eventId: run.event.eventId, stepId: step.id, onBusy: step.onBusy,
       ...(step.agentPreset === undefined ? {} : { agentPreset: step.agentPreset }),
-      permissionPreset: step.permissionPreset ?? 'read-only',
+      permissionPreset: step.permissionPreset ?? 'workspace-write',
       title: (renderText(step.title ?? `dsh-reflex · ${run.ruleId}`, scope).replace(/\s+/g, ' ').trim() || `dsh-reflex · ${run.ruleId}`).slice(0, 80),
       workspacePath: (teamsSaved ? teamsSettings?.workspace : undefined) ?? step.workspace ?? this.o.config.workspacePath,
       ...(teamsSettings?.model ? { model: teamsSettings.model } : {}),

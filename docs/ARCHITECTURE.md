@@ -33,7 +33,7 @@
 3. EventBus 先按 eventId 去重，再交给 Engine。Engine 匹配到规则 `teams-meeting-summary`，计算去重键和并发键，创建 run，持久化到 `runs/<runId>/run.json`，然后确认这条发件箱事件。
 4. 第一步是 `task: teams/captureCaptions`：Engine 调用 helper 的 `tasks.start`，helper 把任务交给 teams 程序。程序跟踪字幕容器，增量写入任务目录。
 5. `teams.meeting.ended` 到达时，Engine 发现它是正在运行的任务的 `stopOn`（同一个 correlationId），调用 `tasks.stop(stopOn)`。程序收尾，生成 `record.md`，返回 `partial`。
-6. 任务结果经发件箱回到 Engine，按 `next: { partial: summarize }` 进入 `dsh` 步骤。HostDshBridge 新建一个 `reflex-summarizer` 会话（权限 `read-only`），用 followup 投递 prompt。等 DSH 认领这条消息、再回到 idle 后，取最后一条助手回复，写入 `summary.md`。
+6. 任务结果经发件箱回到 Engine，按 `next: { partial: summarize }` 进入 `dsh` 步骤。HostDshBridge 新建一个 `reflex-summarizer` 会话（权限 `workspace-write`），用 followup 投递 prompt。等 DSH 认领这条消息、再回到 idle 后，取最后一条助手回复，写入 `summary.md`。
 
 ## 可靠性
 

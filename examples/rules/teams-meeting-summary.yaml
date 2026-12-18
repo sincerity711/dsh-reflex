@@ -20,7 +20,7 @@ rules:
           target: new                  # new | per-correlation | { session: <id> }
           onBusy: queue                # queue (follow-up, never interrupts) | skip | new-session
           agentPreset: reflex-summarizer
-          permissionPreset: read-only
+          permissionPreset: workspace-write
           title: "Meeting minutes · ${event.payload.title}"
           promptFile: builtin:meeting-summary
           files: ["${steps.capture.output.recordPath}"]
