@@ -112,6 +112,8 @@ window.__ModuleLoader__.load({
         monitoringUnknown: 'Monitoring status is unavailable.',
         monitoringUnavailable: 'Unknown',
         monitoringLoading: 'Checking monitoring status…',
+        tabLoading: 'Loading…',
+        retry: 'Retry',
         monitoringEnable: 'Enable Teams monitoring',
         monitoringEnableBusy: 'Enabling…',
         monitoringPermissionInfo: 'This local program watches Teams meeting windows and reads live-caption text. It does not record audio or video.',
@@ -402,6 +404,8 @@ window.__ModuleLoader__.load({
         monitoringUnknown: '暂时无法读取监测状态。',
         monitoringUnavailable: '未知',
         monitoringLoading: '正在检查监测状态…',
+        tabLoading: '正在加载…',
+        retry: '重试',
         monitoringEnable: '开启 Teams 会议监测',
         monitoringEnableBusy: '正在开启…',
         monitoringPermissionInfo: '本机程序会监测 Teams 会议窗口并读取实时字幕文字；不会录音或录像。',
@@ -592,16 +596,36 @@ window.__ModuleLoader__.load({
       for (let attempt = 0; ; attempt++) {
         let res
         try { res = await fetch('/dsh-reflex/api' + path, options) } catch (_) { throw new Error('networkError') }
-        let data
-        try { data = await res.json() } catch (_) { throw new Error('unknownError') }
+        let data = null
+        let rawText = ''
+        try {
+          if (typeof res.text === 'function') {
+            rawText = await res.text()
+            data = rawText ? JSON.parse(rawText) : null
+          } else {
+            data = await res.json()
+          }
+        } catch (_) {
+          data = null
+        }
         if (!res.ok) {
-          if ((options?.method || 'GET').toUpperCase() === 'GET' && res.status === 503 && data.code === 'notLeader' && attempt < 4) {
+          if ((options?.method || 'GET').toUpperCase() === 'GET' && res.status === 503 && data?.code === 'notLeader' && attempt < 4) {
             await new Promise(resolve => setTimeout(resolve, 500))
             continue
           }
-          const code = Object.hasOwn(dictionaries.en, data.code) ? data.code : 'unknownError'
+          const known = data && typeof data.code === 'string' && Object.hasOwn(dictionaries.en, data.code)
+          const code = known ? data.code : (res.status === 401 || res.status === 403 ? 'unauthorized' : 'unknownError')
           const err = new Error(code)
-          if (Array.isArray(data.errors)) err.details = data.errors
+          if (Array.isArray(data?.errors)) err.details = data.errors
+          if (!known && code === 'unknownError') {
+            const detail = (typeof data?.error === 'string' && data.error.trim()) || rawText.trim().slice(0, 200) || (res.status ? `HTTP ${res.status}` : '')
+            if (detail) err.detail = detail
+          }
+          throw err
+        }
+        if (data === null) {
+          const err = new Error('unknownError')
+          err.detail = 'Empty or invalid JSON response'
           throw err
         }
         return data
@@ -751,12 +775,23 @@ window.__ModuleLoader__.load({
       return id
     }
 
+    function renderLoadFallback(t, loadError, onRetry) {
+      if (!loadError) return h('p', { className: 'reflex-muted' }, t('tabLoading'))
+      const message = loadError.detail ? `${t(loadError.code)} (${loadError.detail})` : t(loadError.code)
+      return h('div', { className: 'reflex-card' },
+        h('p', { role: 'alert', style: { margin: 0, color: 'var(--dsw-alias-state-error-primary, #b42318)', whiteSpace: 'pre-wrap' } }, message),
+        h('div', { className: 'reflex-actions' },
+          h(ReflexButton, { variant: 'outline', onClick: () => void onRetry() }, t('retry'))))
+    }
+
     function PluginConfigPanel({ t, onNotice, onError }) {
       const [data, setData] = useState(null)
       const [draft, setDraft] = useState(null)
       const [saving, setSaving] = useState(false)
+      const [loadError, setLoadError] = useState(null)
 
       const load = async () => {
+        setLoadError(null)
         try {
           const next = await api('/plugin-config')
           setData(next)
@@ -765,12 +800,16 @@ window.__ModuleLoader__.load({
             allowedFileRootsText: Array.isArray(next.values?.allowedFileRoots) ? next.values.allowedFileRoots.join('\n') : '',
           })
           onError('')
-        } catch (e) { onError(e.message) }
+        } catch (e) {
+          setLoadError({ code: e.message, detail: e.detail || '' })
+          if (data) onError(e.message, e.detail || '')
+          else onError('')
+        }
       }
 
       useEffect(() => { void load() }, [])
 
-      if (!data || !draft) return h('p', { className: 'reflex-muted' }, t('monitoringLoading'))
+      if (!data || !draft) return renderLoadFallback(t, loadError, load)
 
       const defaults = data.defaults || {}
       const readOnly = !data.editable
@@ -796,7 +835,7 @@ window.__ModuleLoader__.load({
             allowedFileRootsText: Array.isArray(updated.values?.allowedFileRoots) ? updated.values.allowedFileRoots.join('\n') : '',
           })
           onNotice('pluginConfigSaved')
-        } catch (e) { onError(e.message) }
+        } catch (e) { onError(e.message, e.detail || '') }
         finally { setSaving(false) }
       }
 
@@ -949,12 +988,18 @@ window.__ModuleLoader__.load({
       const [snapshot, setSnapshot] = useState(null)
       const [busyId, setBusyId] = useState('')
       const [expandedId, setExpandedId] = useState('')
+      const [loadError, setLoadError] = useState(null)
 
       const load = async () => {
+        setLoadError(null)
         try {
           setSnapshot(await api('/programs'))
           onError('')
-        } catch (e) { onError(e.message) }
+        } catch (e) {
+          setLoadError({ code: e.message, detail: e.detail || '' })
+          if (snapshot) onError(e.message, e.detail || '')
+          else onError('')
+        }
       }
       useEffect(() => { void load() }, [])
 
@@ -964,11 +1009,11 @@ window.__ModuleLoader__.load({
           await fn()
           await load()
           if (noticeKey) onNotice(noticeKey)
-        } catch (e) { onError(e.message) }
+        } catch (e) { onError(e.message, e.detail || '') }
         finally { setBusyId('') }
       }
 
-      if (!snapshot) return h('p', { className: 'reflex-muted' }, t('monitoringLoading'))
+      if (!snapshot) return renderLoadFallback(t, loadError, load)
       const programs = snapshot.programs || []
       const helper = snapshot.helper || {}
 
@@ -1044,6 +1089,7 @@ window.__ModuleLoader__.load({
       const [yamlText, setYamlText] = useState('')
       const [busy, setBusy] = useState(false)
       const [validationErrors, setValidationErrors] = useState([])
+      const [loadError, setLoadError] = useState(null)
 
       const applyResponse = next => {
         setData(next)
@@ -1052,10 +1098,15 @@ window.__ModuleLoader__.load({
       }
 
       const load = async () => {
+        setLoadError(null)
         try {
           applyResponse(await api('/rules'))
           onError('')
-        } catch (e) { onError(e.message) }
+        } catch (e) {
+          setLoadError({ code: e.message, detail: e.detail || '' })
+          if (data) onError(e.message, e.detail || '')
+          else onError('')
+        }
       }
       useEffect(() => { void load() }, [])
 
@@ -1065,7 +1116,7 @@ window.__ModuleLoader__.load({
           const res = await api('/rules/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ yaml: yamlText }) })
           if (res.valid) { setValidationErrors([]); onNotice('rulesValidNotice') }
           else { setValidationErrors(res.errors || []); onError('invalidRules') }
-        } catch (e) { onError(e.message) }
+        } catch (e) { onError(e.message, e.detail || '') }
         finally { setBusy(false) }
       }
 
@@ -1076,7 +1127,7 @@ window.__ModuleLoader__.load({
           applyResponse(next); onNotice('rulesSavedNotice')
         } catch (e) {
           if (Array.isArray(e.details)) setValidationErrors(e.details)
-          onError(e.message)
+          onError(e.message, e.detail || '')
         } finally { setBusy(false) }
       }
 
@@ -1085,25 +1136,25 @@ window.__ModuleLoader__.load({
         try {
           const next = await api('/rules/toggle', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ruleId, enabled }) })
           applyResponse(next); onNotice('rulesToggledNotice')
-        } catch (e) { onError(e.message) }
+        } catch (e) { onError(e.message, e.detail || '') }
         finally { setBusy(false) }
       }
 
       const reload = async () => {
         setBusy(true); onError(''); onNotice('')
         try { applyResponse(await api('/rules/reload', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); onNotice('rulesReloadedNotice') }
-        catch (e) { onError(e.message) }
+        catch (e) { onError(e.message, e.detail || '') }
         finally { setBusy(false) }
       }
 
       const initDefault = async () => {
         setBusy(true); onError(''); onNotice('')
         try { applyResponse(await api('/rules/init-default', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); onNotice('rulesCreatedNotice') }
-        catch (e) { onError(e.message) }
+        catch (e) { onError(e.message, e.detail || '') }
         finally { setBusy(false) }
       }
 
-      if (!data) return h('p', { className: 'reflex-muted' }, t('monitoringLoading'))
+      if (!data) return renderLoadFallback(t, loadError, load)
       const status = data.status || {}
       const rules = data.rules || []
 
@@ -1144,14 +1195,20 @@ window.__ModuleLoader__.load({
       const [statusData, setStatusData] = useState(null)
       const [runs, setRuns] = useState([])
       const [busy, setBusy] = useState(false)
+      const [loadError, setLoadError] = useState(null)
 
       const load = async () => {
+        setLoadError(null)
         try {
           const [s, r] = await Promise.all([api('/status'), api('/all-runs')])
           setStatusData(s)
           setRuns(r.runs || [])
           onError('')
-        } catch (e) { onError(e.message) }
+        } catch (e) {
+          setLoadError({ code: e.message, detail: e.detail || '' })
+          if (statusData) onError(e.message, e.detail || '')
+          else onError('')
+        }
       }
       useEffect(() => { void load() }, [])
 
@@ -1161,11 +1218,11 @@ window.__ModuleLoader__.load({
           await api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) })
           await load()
           if (noticeKey) onNotice(noticeKey)
-        } catch (e) { onError(e.message) }
+        } catch (e) { onError(e.message, e.detail || '') }
         finally { setBusy(false) }
       }
 
-      if (!statusData) return h('p', { className: 'reflex-muted' }, t('monitoringLoading'))
+      if (!statusData) return renderLoadFallback(t, loadError, load)
       const plugin = statusData.plugin || {}
       const helper = statusData.helper?.helper || null
       const outbox = statusData.helper?.outbox || null
@@ -1213,7 +1270,9 @@ window.__ModuleLoader__.load({
       const [detailBase, setDetailBase] = useState('/runs/')
       const [tab, setTab] = useState('transcript')
       const [error, setError] = useState('')
+      const [errorDetail, setErrorDetail] = useState('')
       const [notice, setNotice] = useState('')
+      const setErr = (code, detail = '') => { setError(code || ''); setErrorDetail(code && detail ? detail : '') }
       const [models, setModels] = useState([])
       const [modelWarning, setModelWarning] = useState(false)
       const [reasoningInfo, setReasoningInfo] = useState(null)
@@ -1238,8 +1297,8 @@ window.__ModuleLoader__.load({
           setRuns(r.runs)
           setMonitoring(monitorResult.data || null)
           setMonitoringError(monitorResult.error?.message || '')
-          setError('')
-        } catch (e) { setError(e.message) }
+          setErr('')
+        } catch (e) { setErr(e.message, e.detail || '') }
       }
 
       useEffect(() => { void refresh() }, [])
@@ -1264,7 +1323,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (page !== 'detail' || !detail || !['running', 'queued'].includes(detail.run.status)) return
-        const id = setInterval(() => api(detailBase + detail.run.runId).then(setDetail).catch(e => setError(e.message)), 3000)
+        const id = setInterval(() => api(detailBase + detail.run.runId).then(setDetail).catch(e => setErr(e.message, e.detail || '')), 3000)
         return () => clearInterval(id)
       }, [page, detailBase, detail && detail.run.runId, detail && detail.run.status])
 
@@ -1272,46 +1331,46 @@ window.__ModuleLoader__.load({
         setSaving(true)
         try {
           const data = await api('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings, revision }) })
-          setSettings(data.settings); setRevision(data.revision); setNotice('saved'); setError('')
-        } catch (e) { setError(e.message); setNotice('') }
+          setSettings(data.settings); setRevision(data.revision); setNotice('saved'); setErr('')
+        } catch (e) { setErr(e.message, e.detail || ''); setNotice('') }
         finally { setSaving(false) }
       }
       async function open(id, base = '/runs/') {
-        try { setDetail(await api(base + id)); setDetailBase(base); setPage('detail'); setTab('transcript'); setError(''); setNotice('') }
-        catch (e) { setError(e.message) }
+        try { setDetail(await api(base + id)); setDetailBase(base); setPage('detail'); setTab('transcript'); setErr(''); setNotice('') }
+        catch (e) { setErr(e.message, e.detail || '') }
       }
       async function refreshMonitoring() {
-        try { setMonitoring(await api('/programs/teams')); setMonitoringError(''); setError('') }
+        try { setMonitoring(await api('/programs/teams')); setMonitoringError(''); setErr('') }
         catch (e) { setMonitoringError(e.message) }
       }
       async function enableMonitoring() {
         const fingerprint = monitoring?.program?.fingerprint
         if (!fingerprint || monitorBusy) return
-        setMonitorBusy(true); setMonitorBusyAction('enable'); setError(''); setNotice('')
+        setMonitorBusy(true); setMonitorBusyAction('enable'); setErr(''); setNotice('')
         try { const data = await api('/programs/teams/enable', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reviewed: true, fingerprint }) }); setMonitoring(data); setMonitoringError(''); setNotice('monitoringEnabledNotice') }
-        catch (e) { setError(e.message); if (e.message === 'manifestChanged') void refreshMonitoring() }
+        catch (e) { setErr(e.message, e.detail || ''); if (e.message === 'manifestChanged') void refreshMonitoring() }
         finally { setMonitorBusy(false); setMonitorBusyAction('') }
       }
       async function resumeReflex() {
         if (monitorBusy) return
-        setMonitorBusy(true); setMonitorBusyAction('resume'); setError(''); setNotice('')
+        setMonitorBusy(true); setMonitorBusyAction('resume'); setErr(''); setNotice('')
         try { setMonitoring(await api('/resume', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); setMonitoringError(''); setNotice('monitoringResumedNotice') }
-        catch (e) { setError(e.message) }
+        catch (e) { setErr(e.message, e.detail || '') }
         finally { setMonitorBusy(false); setMonitorBusyAction('') }
       }
       async function disableMonitoring() {
         if (monitorBusy) return
-        setMonitorBusy(true); setMonitorBusyAction('disable'); setError(''); setNotice('')
+        setMonitorBusy(true); setMonitorBusyAction('disable'); setErr(''); setNotice('')
         try { setMonitoring(await api('/programs/teams/disable', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })); setMonitoringError(''); setNotice('monitoringDisabledNotice') }
-        catch (e) { setError(e.message) }
+        catch (e) { setErr(e.message, e.detail || '') }
         finally { setMonitorBusy(false); setMonitorBusyAction('') }
       }
       async function reattachMeeting() {
         const correlationId = monitoring?.program?.status?.attachCorrelationId
         if (monitorBusy || typeof correlationId !== 'string') return
-        setMonitorBusy(true); setMonitorBusyAction('attach'); setError(''); setNotice('')
+        setMonitorBusy(true); setMonitorBusyAction('attach'); setErr(''); setNotice('')
         try { setMonitoring(await api('/programs/teams/attach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ correlationId }) })); setMonitoringError(''); setNotice('monitoringAttachedNotice') }
-        catch (e) { setError(e.message); if (e.message === 'meetingNotAttachable' || e.message === 'staleMeeting') void refreshMonitoring() }
+        catch (e) { setErr(e.message, e.detail || ''); if (e.message === 'meetingNotAttachable' || e.message === 'staleMeeting') void refreshMonitoring() }
         finally { setMonitorBusy(false); setMonitorBusyAction('') }
       }
 
@@ -1437,15 +1496,15 @@ window.__ModuleLoader__.load({
       return h('section', { className: 'reflex-root' },
         h('style', null, SCOPED_CSS),
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 } },
-          page !== 'scenarios' && h(ReflexButton, { variant: 'ghost', onClick: () => { setPage(page === 'detail' && activeTab === 'scenarios' ? 'teams' : 'scenarios'); setError(''); void refresh() } }, t('back')),
+          page !== 'scenarios' && h(ReflexButton, { variant: 'ghost', onClick: () => { setPage(page === 'detail' && activeTab === 'scenarios' ? 'teams' : 'scenarios'); setErr(''); void refresh() } }, t('back')),
           h('h2', { style: { margin: 0, fontSize: 14, lineHeight: '20px', fontWeight: 500 } }, title)),
-        error && h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary, #b42318)', whiteSpace: 'pre-wrap' } }, t(error)),
+        error && h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary, #b42318)', whiteSpace: 'pre-wrap' } }, errorDetail ? `${t(error)} (${errorDetail})` : t(error)),
         notice && h('p', { role: 'status', className: 'reflex-muted' }, t(notice)),
         h(ReflexButton, { variant: 'outline', onClick: () => openSetup() }, t('setupOpen')),
         page === 'scenarios' && h('div', { className: 'reflex-tabs', role: 'tablist' },
           ...tabs.map(([id, labelKey]) => h('button', {
             key: id, type: 'button', role: 'tab', 'aria-selected': activeTab === id, className: 'reflex-tab',
-            onClick: () => { setActiveTab(id); setError(''); setNotice('') },
+            onClick: () => { setActiveTab(id); setErr(''); setNotice('') },
           }, t(labelKey)))),
         page === 'scenarios' && activeTab === 'scenarios' && h(Fragment, null,
           monitoringPanel,
@@ -1453,10 +1512,10 @@ window.__ModuleLoader__.load({
             h('strong', { style: { fontSize: 13, fontWeight: 500 } }, t('teams')),
             h('p', { className: 'reflex-muted', style: { margin: '4px 0 12px' } }, t('description')),
             h(ReflexButton, { variant: 'outline', onClick: () => { setPage('teams'); setNotice('') } }, t('configure')))),
-        page === 'scenarios' && activeTab === 'programs' && h(ProgramsPanel, { t, onNotice: setNotice, onError: setError }),
-        page === 'scenarios' && activeTab === 'rules' && h(RulesPanel, { t, onNotice: setNotice, onError: setError }),
-        page === 'scenarios' && activeTab === 'plugin-config' && h(PluginConfigPanel, { t, onNotice: setNotice, onError: setError }),
-        page === 'scenarios' && activeTab === 'runs-control' && h(RunsControlPanel, { t, formatDate, statusText, onNotice: setNotice, onError: setError, onOpenRun: open }),
+        page === 'scenarios' && activeTab === 'programs' && h(ProgramsPanel, { t, onNotice: setNotice, onError: setErr }),
+        page === 'scenarios' && activeTab === 'rules' && h(RulesPanel, { t, onNotice: setNotice, onError: setErr }),
+        page === 'scenarios' && activeTab === 'plugin-config' && h(PluginConfigPanel, { t, onNotice: setNotice, onError: setErr }),
+        page === 'scenarios' && activeTab === 'runs-control' && h(RunsControlPanel, { t, formatDate, statusText, onNotice: setNotice, onError: setErr, onOpenRun: open }),
         page === 'teams' && settings && h(Fragment, null,
           monitoringPanel,
           h('div', { className: 'reflex-card' },
@@ -1497,13 +1556,15 @@ window.__ModuleLoader__.load({
 
     function RowConfigView({ t, view }) {
       const [error, setError] = useState('')
+      const [errorDetail, setErrorDetail] = useState('')
       const [notice, setNotice] = useState('')
+      const setErr = (code, detail = '') => { setError(code || ''); setErrorDetail(code && detail ? detail : '') }
       if (view === 'summary') return t('metaSummary')
       return h('section', { className: 'reflex-root' },
         h('style', null, SCOPED_CSS),
-        error && h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary, #b42318)', whiteSpace: 'pre-wrap' } }, t(error)),
+        error && h('p', { role: 'alert', style: { color: 'var(--dsw-alias-state-error-primary, #b42318)', whiteSpace: 'pre-wrap' } }, errorDetail ? `${t(error)} (${errorDetail})` : t(error)),
         notice && h('p', { role: 'status', className: 'reflex-muted' }, t(notice)),
-        h(PluginConfigPanel, { t, onNotice: setNotice, onError: setError }))
+        h(PluginConfigPanel, { t, onNotice: setNotice, onError: setErr }))
     }
 
     function ActivationCard({ t, onDismiss, onOpenDetails }) {

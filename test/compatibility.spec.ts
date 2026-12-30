@@ -9,14 +9,17 @@ const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.
 
 describe('DSH compatibility contract', () => {
   it('accepts the DSH release used to build and test the plugin without a version exemption', () => {
-    expect(getDshRuntimeVersion()).toBe('0.3.0-rc.2')
+    expect(getDshRuntimeVersion()).toBe('0.4.0-rc.2')
     expect(evaluatePluginCompatibility(manifest)).toBeUndefined()
+    for (const version of ['0.3.0-rc.2', '0.3.0-rc.5', '0.4.0-rc.1', '0.4.0']) {
+      expect(evaluatePluginCompatibility(manifest, {}, version)).toBeUndefined()
+    }
     const { engines: _engines, ...peersOnly } = manifest
     expect(evaluatePluginCompatibility(peersOnly)).toBeUndefined()
   })
 
   it('rejects releases below the API baseline and the next major API line', () => {
-    for (const version of ['0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.1', '0.4.0-alpha.1', '0.4.0']) {
+    for (const version of ['0.2.2-rc.5', '0.3.0-alpha.1', '0.3.0-rc.1', '0.4.0-alpha.3', '0.5.0-rc.1', '0.5.0']) {
       expect(evaluatePluginCompatibility(manifest, {}, version)).toMatchObject({
         runtimeVersion: version, requirements: { 'engines.dsh': manifest.engines.dsh }, exempted: false,
       })

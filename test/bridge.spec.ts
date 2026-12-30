@@ -133,6 +133,19 @@ function delivery(over: Partial<DshDelivery> = {}): DshDelivery {
 }
 
 describe('HostDshBridge', () => {
+  it('uses the default environment directory on DSH 0.4 and the workspace path on 0.3', async () => {
+    const { ctx, createOptions } = fakeCtx(new Map())
+    const bridge = new HostDshBridge(ctx, silentLogger)
+    await bridge.deliver(delivery(), async () => undefined)
+    expect(createOptions[0].meta.cwd).toBe('/tmp')
+    const legacy = await ctx.workspaceRegistry.create('/tmp')
+    delete legacy.path
+    ctx.workspaceRegistry.create = async () => ({ ...legacy, defaultEnvironmentId: 'primary' })
+    ctx.workspaceRegistry.environments = { mainDirectory: (id: string) => '/work/' + id }
+    await bridge.deliver(delivery(), async () => undefined)
+    expect(createOptions[1].meta.cwd).toBe('/work/primary')
+  })
+
   it('uses the setup model even after the host default changes, including reasoning selection', async () => {
     const { ctx, createOptions } = fakeCtx(new Map())
     ctx.agentDefaultModel.currentSelection = () => ({ provider: 'new-default', model: 'other' })

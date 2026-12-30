@@ -305,14 +305,26 @@ function validatePluginConfigInput(body: Record<string, unknown>, rawConfig: Rec
   return next
 }
 
+export interface PeerLike {
+  readonly principal?: { readonly kind?: string }
+}
+
 export function makeReflexHandler(
   core: ReflexCore,
-  reject: (req: IncomingMessage) => number | undefined,
+  reject: (req: IncomingMessage, peer?: PeerLike) => number | undefined,
   configEditor?: HostConfigEditorPort,
 ) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  return async (req: IncomingMessage, res: ServerResponse, peer?: PeerLike): Promise<void> => {
     const send = (status: number, data: unknown): void => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)) }
-    const rejection = reject(req)
+    let rejection: number | undefined
+    try {
+      rejection = reject(req, peer)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      core.o.logger.warn(`reflex: web authorization failed: ${message}`)
+      send(500, errorResponse(message))
+      return
+    }
     if (rejection !== undefined) { send(rejection, errorResponse('unauthorized')); return }
     try {
       const active = core.active

@@ -71,7 +71,7 @@ cd programs/teams && swift test            # teams 状态机、字幕合并、�
 cd programs/browser && swift test
 ```
 
-v0.2.0 起要求 DSH `>=0.3.0-rc.2 <0.4.0-0`，已对照 DSH **0.3.0-rc.2** 的接口完成构建与回归测试；未验证其他未来版本。仅 macOS。npm/源码开发要求 Node.js **24.9+**，Desktop 自带运行时。MIT。
+支持 DSH 0.3 系列（从 rc.2 起）和 0.4 系列（从 rc.1 起），当前已对照 DSH **0.4.0-rc.2** 的接口完成构建与回归测试（含 `webServer` `auth: 'required'` 鉴权适配，修复 DSH 0.3 移除 `connection.requestRejection` 导致的插件页面 API 全部报错）；未验证其他未来版本。仅 macOS。npm/源码开发要求 Node.js **24.9+**，Desktop 自带运行时。MIT。
 
 此兼容更新对齐 DSH/Cordis 依赖，修复重启后已投递消息的识别，并为安装弹窗显式声明 macOS 非拖动区域。总结会话默认以 `workspace-write` 权限预设运行，`reflex-summarizer` 开放工作区内的文件读写与搜索工具（无 shell、无 web），写操作仍受 `workspace-write` 沙箱约束。现有规则、场景设置及会议归档的格式不变；若旧 `rules.yaml` 仍写着 `permissionPreset: read-only`，在不支持该预设的宿主上会自动回退到 `workspace-write`，也可在「规则」页直接改为 `workspace-write`。升级已安装插件后，若 Plugin Manager 提示需要重启，请正常退出并重新打开 DSH；仅刷新页面不会替换宿主插件模块。
 

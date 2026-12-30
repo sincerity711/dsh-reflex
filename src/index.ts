@@ -185,9 +185,24 @@ export function apply(ctx: Context, config: Config): void {
   }, 'dsh-reflex.core')
   const configEditor = makeConfigEditorPort(ctx, config)
   ctx.inject(['webServer', 'connection'], webCtx => {
-    const web = webCtx.get('webServer') as { register(route: { kind: 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> }): () => void }
-    const connection = webCtx.get('connection') as { requestRejection(req: IncomingMessage): number | undefined }
-    webCtx.effect(() => web.register({ kind: 'prefix', path: REFLEX_API_PREFIX, handler: makeReflexHandler(core, req => connection.requestRejection(req), configEditor) }), 'dsh-reflex.web')
+    const web = webCtx.get('webServer') as {
+      register(route: {
+        kind: 'prefix'
+        path: string
+        auth: 'required'
+        handler: (req: IncomingMessage, res: ServerResponse, peer?: { readonly principal?: { readonly kind?: string } }) => Promise<void>
+      }): () => void
+    }
+    webCtx.effect(() => web.register({
+      kind: 'prefix',
+      path: REFLEX_API_PREFIX,
+      auth: 'required',
+      handler: makeReflexHandler(
+        core,
+        (_req, peer) => (peer === undefined ? 401 : peer.principal?.kind === 'owner' ? undefined : 403),
+        configEditor,
+      ),
+    }), 'dsh-reflex.web')
   })
   ctx.effect(() => ctx.commands.register({
     name: 'reflex',

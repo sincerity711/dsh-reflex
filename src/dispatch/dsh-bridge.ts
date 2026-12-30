@@ -201,12 +201,16 @@ export class HostDshBridge implements DshBridgeLike {
     void scope
     d.signal.throwIfAborted()
     const workspace = await ctx.workspaceRegistry.create(d.workspacePath)
+    // DSH 0.3 stores the directory directly on the workspace.
+    const cwd = 'path' in workspace && typeof workspace.path === 'string'
+      ? workspace.path
+      : ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
     const selection = d.model ?? ctx.agentDefaultModel.currentSelection()
     const sessionId = `reflex-${randomUUID()}` as SessionId
     const handle = await ctx.agents.create({
       sessionId,
       signal: d.signal,
-      meta: { cwd: workspace.path, agentPreset: preset.id },
+      meta: { cwd, agentPreset: preset.id },
       agentOptions: { provider: selection.provider, model: selection.model, ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }) },
       setup: async (agentCtx) => {
         await ctx.agentPresets.mount(agentCtx, preset.id)

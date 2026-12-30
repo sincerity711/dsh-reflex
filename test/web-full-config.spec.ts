@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LeaderWork, type CoreSettings, type ReflexCore } from '../src/core.js'
 import { makeReflexHandler, type HostConfigEditorPort } from '../src/control/web.js'
 import type { ProgramManifest } from '../src/helper/protocol.js'
-import { Config as PluginConfigSchema, resolveSettings } from '../src/index.js'
+import { Config as PluginConfigSchema, apply as applyPlugin, resolveSettings } from '../src/index.js'
 import { reflexPaths } from '../src/paths.js'
 import { silentLogger } from '../src/util/misc.js'
 import { FakeBridge, tempDir } from './helpers.js'
@@ -222,5 +222,61 @@ describe('DSH Reflex standardization & full UI configuration APIs', () => {
     const restarted = await req(core, 'POST', '/helper/restart', {})
     expect(restarted.code).toBe(200)
     expect(commandRequest).toHaveBeenCalledWith('helper.shutdown', {})
+  })
+
+  it('registers /dsh-reflex/api with auth: required and owner peer checks without connection.requestRejection', async () => {
+    const routes: Array<{ kind: string; path: string; auth?: string; handler: (req: IncomingMessage, res: ServerResponse, peer?: { principal?: { kind?: string } }) => Promise<void> }> = []
+    const webCtx = {
+      get: (name: string) => {
+        if (name === 'webServer') return { register: (route: any) => { routes.push(route); return () => {} } }
+        if (name === 'connection') return {}
+        return undefined
+      },
+      effect: (fn: () => unknown) => fn(),
+    }
+    const ctx = {
+      logger: silentLogger,
+      get: () => undefined,
+      effect: () => () => {},
+      inject: (deps: string[], fn: (c: typeof webCtx) => void) => {
+        if (deps.includes('webServer') && deps.includes('connection')) fn(webCtx)
+      },
+      commands: { register: () => () => {} },
+    }
+    applyPlugin(ctx as any, { autoLaunchHelper: false })
+    expect(routes).toHaveLength(1)
+    expect(routes[0]).toMatchObject({ kind: 'prefix', path: '/dsh-reflex/api', auth: 'required' })
+
+    const callRoute = async (peer?: { principal?: { kind?: string } }) => {
+      const r = Object.assign(Readable.from([]), { url: '/dsh-reflex/api/rules', method: 'GET', headers: {} }) as IncomingMessage
+      let code = 0, text = ''
+      const res = {
+        writeHead: (status: number) => { code = status },
+        end: (value: string) => { text = value ?? '' },
+      } as unknown as ServerResponse
+      await routes[0]!.handler(r, res, peer)
+      return { code, body: text ? JSON.parse(text) as Record<string, any> : null }
+    }
+
+    const noPeer = await callRoute(undefined)
+    expect(noPeer).toEqual({ code: 401, body: { error: 'unauthorized', code: 'unauthorized' } })
+    const nonOwner = await callRoute({ principal: { kind: 'guest' } })
+    expect(nonOwner).toEqual({ code: 403, body: { error: 'unauthorized', code: 'unauthorized' } })
+    const owner = await callRoute({ principal: { kind: 'owner' } })
+    expect(owner.code).toBe(503)
+    expect(owner.body?.code).toBe('notLeader')
+  })
+
+  it('returns JSON 500 instead of rejecting if the auth callback throws', async () => {
+    const { core } = await makeFixture()
+    const r = Object.assign(Readable.from([]), { url: '/dsh-reflex/api/rules', method: 'GET', headers: {} }) as IncomingMessage
+    let code = 0, text = ''
+    const res = {
+      writeHead: (status: number) => { code = status },
+      end: (value: string) => { text = value ?? '' },
+    } as unknown as ServerResponse
+    await makeReflexHandler(core, () => { throw new Error('boom') })(r, res)
+    expect(code).toBe(500)
+    expect(JSON.parse(text)).toMatchObject({ error: 'boom', code: 'unknownError' })
   })
 })
